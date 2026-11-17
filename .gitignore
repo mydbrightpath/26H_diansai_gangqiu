@@ -1,0 +1,20 @@
+# === 模型权重与板端转换文件 ===
+*.bin
+*.pt
+*.pth
+*.onnx
+*.engine
+
+# === 视频与采集数据 ===
+*.mp4
+*.avi
+*.mkv
+*.mov
+datasets/
+
+# === 运行输出与 Python 缓存 ===
+runs/
+output/
+weights/
+__pycache__/
+*.pyc
