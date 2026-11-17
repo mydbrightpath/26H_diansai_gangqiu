@@ -1,0 +1,5 @@
+{
+    "python.analysis.extraPaths": [
+        "/root/rdk_deploy/rdk_model_zoo"
+    ]
+}
