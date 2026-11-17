@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 import cv2 as cv
-
+import os
 
 from my_draw import draw_detections
 
@@ -11,6 +11,7 @@ from my_draw import draw_detections
 # 当前 Python 文件所在的文件夹。
 # 即 /root/rdk_deploy/26H_diansai_gangqiu
 PROJECT_DIR = Path(__file__).resolve().parent
+print(PROJECT_DIR)
 
 # 官方 Model Zoo 代码的位置。
 MODEL_ZOO_DIR = Path("/root/rdk_deploy/rdk_model_zoo")
@@ -42,7 +43,7 @@ CLASS_NAMES = {
 
 #在linux终端上输入这行命令:echo $DISPLAY 输出的所有结果赋值过来,例如:'localhost:11.0'
 #这样就可以把图像直接显示出来
-# os.environ['DISPLAY'] = 'localhost:10.0'
+os.environ['DISPLAY'] = 'localhost:10.0'
 
 # 打开 USB 摄像头
 # /dev/video0 是 Linux 下摄像头设备的路径。
@@ -120,6 +121,9 @@ try:
             # ==================== 4、显示图片 ====================
             plotted = draw_detections(frame,result)
             cv.imshow("yolo inference",plotted)
+            i = cv.waitKey(1)
+            if i == ord('q'):
+                break
 
             print("--------------------")
             print(f"类别：{class_name}")
