@@ -116,6 +116,7 @@ try:
     report_start = time.perf_counter()
 
     while True:
+        print("--------------------")
         # ==================== 1、读取视频的一帧 ====================
         # 读取一帧。
         # success：是否读取成功。
@@ -164,6 +165,18 @@ try:
             center_x = (x1 + x2) / 2
             center_y = (y1 + y2) / 2
 
+            # 有目标才打印，防止没有目标时报错：
+            # NameError: name 'class_name' is not defined
+            if boxes is not None and len(boxes) > 0:
+                # 有目标时的处理逻辑
+                print(f"类别：{class_name}")
+                print(f"置信度：{float(score):.3f}")
+                print(
+                    f"检测框：({x1:.1f}, {y1:.1f}, "
+                    f"{x2:.1f}, {y2:.1f})"
+                )
+                print(f"中心坐标：({center_x:.1f}, {center_y:.1f})")
+
 
         # ==================== 4、显示图片 ====================
         plotted = draw_detections(frame,result)
@@ -173,19 +186,6 @@ try:
         i = cv.waitKey(1)
         if i == ord('q'):
             break
-
-        # 有目标才打印，防止没有目标时报错：
-        # NameError: name 'class_name' is not defined
-        if boxes is not None and len(boxes) > 0:
-            # 有目标时的处理逻辑
-            print("--------------------")
-            print(f"类别：{class_name}")
-            print(f"置信度：{float(score):.3f}")
-            print(
-                f"检测框：({x1:.1f}, {y1:.1f}, "
-                f"{x2:.1f}, {y2:.1f})"
-            )
-            print(f"中心坐标：({center_x:.1f}, {center_y:.1f})")
 
         t4 = time.perf_counter()
 
