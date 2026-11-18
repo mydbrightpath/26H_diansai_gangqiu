@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 import cv2 as cv
 import os
+import time
 
 from my_draw import draw_detections
 
@@ -29,18 +30,19 @@ from samples.vision.ultralytics_yolo.runtime.python.cli import resolve_platform
 
 # ==================== 二、参数设置 ====================
 
-# 使用你刚才已经在板子上测试成功的模型。
+# 1、使用你刚才已经在板子上测试成功的模型。
 MODEL_PATH = (
     PROJECT_DIR
     / "gangqiu1.0_yolo11n_x5_bayese_640x640_nv12.bin"
 )
 
-# 类别编号与名称，必须与训练时的顺序一致。
+# 2、类别编号与名称，必须与训练时的顺序一致。
 CLASS_NAMES = {
     0: "shuiguan",
     1: "ball",
 }
 
+# 3、摄像头配置
 #在linux终端上输入这行命令:echo $DISPLAY 输出的所有结果赋值过来,例如:'localhost:11.0'
 #这样就可以把图像直接显示出来
 os.environ['DISPLAY'] = 'localhost:10.0'
@@ -58,6 +60,25 @@ if not cap.isOpened():
 # 实际是否支持取决于摄像头。
 cap.set(cv.CAP_PROP_FRAME_WIDTH, 1920)
 cap.set(cv.CAP_PROP_FRAME_HEIGHT, 1080)
+#希望摄像头每秒提供 120 张图像
+cap.set(cv.CAP_PROP_FPS, 120)   #FPS 的意思是“每秒多少帧”，一帧就是一张图像。
+# 请求缩小缓存，部分驱动可能忽略此设置
+cap.set(cv.CAP_PROP_BUFFERSIZE, 1)  #缓存”可以理解为：摄像头已经拍好了，但程序还没来得及处理的图像暂存区。这一行是尝试减少读取旧画面的情况
+print('驱动报告的宽、高、FPS:',
+      cap.get(cv.CAP_PROP_FRAME_WIDTH), #cap.get(...)  查询：驱动报告它是多少。
+      cap.get(cv.CAP_PROP_FRAME_HEIGHT),
+      cap.get(cv.CAP_PROP_FPS)) #120.0 是驱动报告的配置值,不是用计时器实测出来的处理速度。
+
+# ==========================================
+# 4、集中放置需要你调整的参数
+# ==========================================
+# ROI
+Y_ROI_TOP =   420   # ROI区域在整体图片里面，上面的像素坐标y
+Y_ROI_BOTTOM = 580  # ROI区域在整体图片里面，下面的像素坐标y
+X_ROI_TOP =   210   # ROI区域在整体图片里面，左面的像素坐标x
+X_ROI_BOTTOM = 1590  # ROI区域在整体图片里面，右面的像素坐标x
+
+REPORT_INTERVAL = 1.0  # 大约每 1 秒输出一次 FPS 和平均耗时。
 
 
 # ==================== 三、主程序 ====================
@@ -79,18 +100,39 @@ try:
     print("正在加载模型……")
     detector = YoloDetect(config)
 
+    #加载窗口
+    # 创建窗口，并指定为 "yolo inference"（允许自由调整大小/放大）
+    cv.namedWindow("yolo inference", cv.WINDOW_NORMAL)
+    #（可选）直接通过代码设定窗口的初始放大尺寸，比如宽 800、高 600
+    cv.resizeWindow("yolo inference", 1920, 1080)
+    #调整图片显示位置
+    cv.moveWindow("yolo inference", 10, 10)  # 原图窗口放在屏幕左侧 (10, 10) 位置
+
+    # 所有计数器在 while 外面初始化，才能累计一段时间内的帧数。
+    frame_count = 0
+    total_frames = 0
+    capture_sum = predict_sum = draw_sum = display_sum = 0.0
+    fps = None
+    report_start = time.perf_counter()
+
     while True:
         # ==================== 1、读取视频的一帧 ====================
         # 读取一帧。
         # success：是否读取成功。
         # frame：读取到的图片，后面可以交给检测器。
-        success, frame = cap.read()
+         # perf_counter 是用来精确测量时间间隔的，单位为秒。
+        t0 = time.perf_counter()
+        success, img = cap.read()
+        t1 = time.perf_counter()
 
         if not success:
             print("读取摄像头画面失败")
             break
 
-        print("读取成功，画面尺寸：", frame.shape)
+        print("读取成功，画面尺寸：", img.shape)
+
+        # 裁剪ROI
+        frame = img[Y_ROI_TOP:Y_ROI_BOTTOM, X_ROI_TOP:X_ROI_BOTTOM]
 
         # ==================== 2、目标检测 ====================
         # 检测一张图片。
@@ -98,6 +140,10 @@ try:
         # 图片预处理 → 调用板端运行库推理 → 后处理。
         print("正在检测图片……")
         result = detector.predict(frame)
+
+        # predict 内含：图片预处理 → BPU 推理 → 后处理。
+        # 测到的是这三步的总时间，不能把它当作 BPU 单独的耗时
+        t2 = time.perf_counter()
 
         # ==================== 3、取出检测结果 ====================
         # boxes：所有检测框的坐标
@@ -118,21 +164,59 @@ try:
             center_y = (y1 + y2) / 2
 
 
-            # ==================== 4、显示图片 ====================
-            plotted = draw_detections(frame,result)
-            cv.imshow("yolo inference",plotted)
-            i = cv.waitKey(1)
-            if i == ord('q'):
-                break
+        # ==================== 4、显示图片 ====================
+        plotted = draw_detections(frame,result)
+        t3 = time.perf_counter()
+        
+        cv.imshow("yolo inference",plotted)
+        i = cv.waitKey(1)
+        if i == ord('q'):
+            break
 
-            print("--------------------")
-            print(f"类别：{class_name}")
-            print(f"置信度：{float(score):.3f}")
+        print("--------------------")
+        print(f"类别：{class_name}")
+        print(f"置信度：{float(score):.3f}")
+        print(
+            f"检测框：({x1:.1f}, {y1:.1f}, "
+            f"{x2:.1f}, {y2:.1f})"
+        )
+        print(f"中心坐标：({center_x:.1f}, {center_y:.1f})")
+
+        t4 = time.perf_counter()
+
+        # ==================== 5、计算帧率 ====================
+        frame_count += 1
+        total_frames += 1
+        capture_sum += t1 - t0
+        predict_sum += t2 - t1
+        draw_sum += t3 - t2
+        display_sum += t4 - t3
+
+        elapsed = t4 - report_start
+        if elapsed >= REPORT_INTERVAL:
+            # 核心公式：实际完成的画面数 ÷ 实际经过的秒数。
+            # 例如 1.2 秒完成 12 帧，处理 FPS = 12 / 1.2 = 10。
+            # 统计包含取帧、检测、画框和显示等主循环工作。
+            fps = frame_count / elapsed
+            to_ms = 1000.0 / frame_count  # 累计秒数换算为每帧平均毫秒数。
             print(
-                f"检测框：({x1:.1f}, {y1:.1f}, "
-                f"{x2:.1f}, {y2:.1f})"
+                f"FPS={fps:.1f} | 平均每帧={elapsed * to_ms:.1f} ms | "
+                f"取帧={capture_sum * to_ms:.1f} ms | "
+                f"检测={predict_sum * to_ms:.1f} ms | "
+                f"画框={draw_sum * to_ms:.1f} ms | "
+                f"显示={display_sum * to_ms:.1f} ms | "
+                f"当前目标数={len(result[0])}",
+                flush=True,
             )
-            print(f"中心坐标：({center_x:.1f}, {center_y:.1f})")
+
+            frame_count = 0
+            capture_sum = predict_sum = draw_sum = display_sum = 0.0
+            # 起点用打印前的时刻，使本次打印的开销计入下一段 FPS。
+            # 因而分阶段耗时之和，可能略小于“平均每帧”。
+            report_start = t4
+
+
+
 
 finally:
     # 正常退出或出现异常时，都释放摄像头并关闭窗口。
