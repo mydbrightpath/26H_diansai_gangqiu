@@ -5,6 +5,8 @@
 import os
 import cv2 as cv
 
+from tool_camera import set_camera
+
 # 定义一个鼠标点击事件函数
 def mouse_callback(event, x, y, flags, param):
     if event == cv.EVENT_LBUTTONDOWN:  # 当鼠标左键被按下时
@@ -29,19 +31,21 @@ if __name__ == "__main__":
         if not cap.isOpened():
             raise RuntimeError("摄像头打开失败，请检查连接和设备路径")
 
-        # 可选：设置摄像头的分辨率（例如设置为 640x480保证处理流畅度，还可设置为1080p:1920x1080）
-        #每一张画面的宽度是 1920 像素
-        cap.set(cv.CAP_PROP_FRAME_WIDTH, 1920)  
-        #高度：1080 像素
-        cap.set(cv.CAP_PROP_FRAME_HEIGHT, 1080)  
-        #希望摄像头每秒提供 120 张图像
-        cap.set(cv.CAP_PROP_FPS, 120)   #FPS 的意思是“每秒多少帧”，一帧就是一张图像。
-        # 请求缩小缓存，部分驱动可能忽略此设置
-        cap.set(cv.CAP_PROP_BUFFERSIZE, 1)  #缓存”可以理解为：摄像头已经拍好了，但程序还没来得及处理的图像暂存区。这一行是尝试减少读取旧画面的情况
-        print('驱动报告的宽、高、FPS：',
-        cap.get(cv.CAP_PROP_FRAME_WIDTH), #cap.get(...)  查询：驱动报告它是多少。
-        cap.get(cv.CAP_PROP_FRAME_HEIGHT),
-        cap.get(cv.CAP_PROP_FPS)) #120.0 是驱动报告的配置值,不是用计时器实测出来的处理速度。
+        # # 可选：设置摄像头的分辨率（例如设置为 640x480保证处理流畅度，还可设置为1080p:1920x1080）
+        # #每一张画面的宽度是 1920 像素
+        # cap.set(cv.CAP_PROP_FRAME_WIDTH, 1920)  
+        # #高度：1080 像素
+        # cap.set(cv.CAP_PROP_FRAME_HEIGHT, 1080)  
+        # #希望摄像头每秒提供 120 张图像
+        # cap.set(cv.CAP_PROP_FPS, 120)   #FPS 的意思是“每秒多少帧”，一帧就是一张图像。
+        # # 请求缩小缓存，部分驱动可能忽略此设置
+        # cap.set(cv.CAP_PROP_BUFFERSIZE, 1)  #缓存”可以理解为：摄像头已经拍好了，但程序还没来得及处理的图像暂存区。这一行是尝试减少读取旧画面的情况
+        # print('驱动报告的宽、高、FPS：',
+        # cap.get(cv.CAP_PROP_FRAME_WIDTH), #cap.get(...)  查询：驱动报告它是多少。
+        # cap.get(cv.CAP_PROP_FRAME_HEIGHT),
+        # cap.get(cv.CAP_PROP_FPS)) #120.0 是驱动报告的配置值,不是用计时器实测出来的处理速度。
+
+        set_camera(cap)
 
         cv.namedWindow("Find Coordinates", cv.WINDOW_NORMAL)
 
