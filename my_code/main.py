@@ -155,8 +155,9 @@ try:
 
         # zip 会把同一个目标的框、置信度、类别编号配在一起。
         for box, score, class_id in zip(boxes, scores, class_ids):
+            # ROI中的坐标——也许不用转换？直接把这个传给主控？
             x1, y1, x2, y2 = box
-
+          
             class_id = int(class_id)
             class_name = CLASS_NAMES.get(class_id, f"unknown_{class_id}")
 
@@ -185,35 +186,58 @@ try:
         t4 = time.perf_counter()
 
         # ==================== 5、计算帧率 ====================
-        frame_count += 1
-        total_frames += 1
-        capture_sum += t1 - t0
-        predict_sum += t2 - t1
-        draw_sum += t3 - t2
-        display_sum += t4 - t3
+        # 走到这里，说明当前图片已经完成读取、检测、画框、显示调用和数据打印。
+        # 因此在这里把“完成的图片数量”加 1，符合你现在的测速要求。
+        # 一张图片里有几个目标都只算一帧；这两行不要放到 for box 循环里面。
+        frame_count += 1   # 本次统计区间完成了多少帧，输出 FPS 后会清零。
+        total_frames += 1  # 从程序开始累计完成了多少帧，不随统计区间清零。
 
+        # 保留原来的变量名称，但要按计时点的位置理解它们的含义。
+        # 时间单位都是“秒”，这里先累计，输出时再换算为每帧平均毫秒数。
+        capture_sum += t1 - t0  # cap.read() 的时间。
+        predict_sum += t2 - t1  # 读取后的打印 + ROI 裁剪 + 检测，不是纯检测。
+        draw_sum += t3 - t2     # 结果解析 + 部分打印 + 画框，不是纯画框。
+        display_sum += t4 - t3  # 显示调用 + 等待按键 + 打印目标信息。
+
+        # report_start：本次统计区间的起点。
+        # t4：当前图片完成显示调用和打印后的时刻。
+        # 两者相减，才是本次实际经过的秒数。
         elapsed = t4 - report_start
+
+        # REPORT_INTERVAL = 1.0 表示至少经过约 1 秒后，再输出一次统计。
+        # 这里不是暂停 1 秒，也不是要求每秒只能处理一帧。
         if elapsed >= REPORT_INTERVAL:
-            # 核心公式：实际完成的画面数 ÷ 实际经过的秒数。
-            # 例如 1.2 秒完成 12 帧，处理 FPS = 12 / 1.2 = 10。
-            # 统计包含取帧、检测、画框和显示等主循环工作。
+            # FPS = 本段完成的帧数 / 本段实际经过的秒数。
+            # 例如 1.2 秒完成 12 帧，FPS = 12 / 1.2 = 10。
+            # 不能固定除以 REPORT_INTERVAL，因为实际耗时可能已经超过 1 秒。
             fps = frame_count / elapsed
-            to_ms = 1000.0 / frame_count  # 累计秒数换算为每帧平均毫秒数。
+
+            # 后面会多次计算：累计秒数 / 帧数 * 1000。
+            # 所以先把公共乘数 1000 / 帧数保存下来。
+            to_ms = 1000.0 / frame_count
+
+            # “平均每帧”包含主循环各项工作的时间。
+            # 分阶段名称按实际代码范围标注，避免误以为测到了纯推理耗时。
             print(
-                f"FPS={fps:.1f} | 平均每帧={elapsed * to_ms:.1f} ms | "
+                f"处理FPS={fps:.1f} | 平均每帧={elapsed * to_ms:.1f} ms | "
                 f"取帧={capture_sum * to_ms:.1f} ms | "
-                f"检测={predict_sum * to_ms:.1f} ms | "
-                f"画框={draw_sum * to_ms:.1f} ms | "
-                f"显示={display_sum * to_ms:.1f} ms | "
+                f"读帧后打印/裁剪/检测={predict_sum * to_ms:.1f} ms | "
+                f"结果解析/打印/画框={draw_sum * to_ms:.1f} ms | "
+                f"显示/目标打印={display_sum * to_ms:.1f} ms | "
                 f"当前目标数={len(result[0])}",
-                flush=True,
+                flush=True,  # 要求 Python 及时刷新这条统计输出。
             )
 
+            # 本段统计结束，开始下一段，帧数和各阶段累计时间必须一起清零。
+            # 这些清零语句要留在 if 里面，不能每处理一帧就执行。
             frame_count = 0
             capture_sum = predict_sum = draw_sum = display_sum = 0.0
-            # 起点用打印前的时刻，使本次打印的开销计入下一段 FPS。
-            # 因而分阶段耗时之和，可能略小于“平均每帧”。
+
+            # 用“打印本条 FPS 之前的 t4”作为下一段的起点。
+            # 这样，打印本条统计的时间会计入下一段，避免测速忽略打印开销。
+            # 分阶段累计没有记录这部分，所以分阶段耗时之和可能略小于平均每帧。
             report_start = t4
+
 
 
 
