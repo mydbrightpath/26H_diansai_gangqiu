@@ -124,6 +124,9 @@ PRINT_DETAILS = True
 # 开启详细输出后，每隔多少帧打印一次。
 PRINT_EVERY = 30
 
+# 是否实时在图片上显示结果
+SHOW_IMAGE = True     # 改成 False，可以测试不显示时的处理速度。
+
 
 # ==================== 三、主程序 ====================
 
@@ -243,13 +246,16 @@ try:
 
 
         # ==================== 4、显示图片 ====================
-        plotted = draw_detections(frame,result)
         t3 = time.perf_counter()
-        
-        cv.imshow("yolo inference",plotted)
-        i = cv.waitKey(1)
-        if i == ord('q'):
-            break
+
+        if SHOW_IMAGE:
+            # 每帧画一次所有检测结果。
+            plotted = draw_detections(frame,result)
+            
+            cv.imshow("yolo inference",plotted)
+            i = cv.waitKey(1)
+            if i == ord('q'):
+                break
 
         t4 = time.perf_counter()
 
@@ -264,8 +270,8 @@ try:
         # 时间单位都是“秒”，这里先累计，输出时再换算为每帧平均毫秒数。
         capture_sum += t1 - t0  # cap.read() 的时间。
         predict_sum += t2 - t1  # 读取后的打印 + ROI 裁剪 + 检测，不是纯检测。
-        draw_sum += t3 - t2     # 结果解析、目标信息打印、画框，不是纯画框。
-        display_sum += t4 - t3  # 显示和窗口按键处理。
+        draw_sum += t3 - t2     # 结果解析、目标信息打印
+        display_sum += t4 - t3  # 画框、显示和窗口按键处理。
 
         # report_start：本次统计区间的起点。
         # t4：当前图片完成显示调用和打印后的时刻。
@@ -289,9 +295,9 @@ try:
             print(
                 f"处理FPS={fps:.1f} | 平均每帧={elapsed * to_ms:.1f} ms | "
                 f"取帧={capture_sum * to_ms:.1f} ms | "
-                f"读帧后打印/裁剪/检测={predict_sum * to_ms:.1f} ms | "
-                f"结果解析/打印/画框={draw_sum * to_ms:.1f} ms | "
-                f"显示/目标打印={display_sum * to_ms:.1f} ms | "
+                f"读取后的打印/ROI 裁剪/检测={predict_sum * to_ms:.1f} ms | "
+                f"结果解析/目标信息打印={draw_sum * to_ms:.1f} ms | "
+                f"画框/显示/窗口按键处理={display_sum * to_ms:.1f} ms | "
                 f"当前目标数={len(result[0])}",
                 flush=True,  # 要求 Python 及时刷新这条统计输出。
             )
