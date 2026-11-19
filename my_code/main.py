@@ -165,6 +165,12 @@ try:
     # 每30帧打印一次位置信息
     total_frames_count = 0
 
+    # 模型检测器优化测试：
+    # 分别累计预处理、BPU 调用、后处理的时间。
+    preprocess_sum = 0.0
+    infer_sum = 0.0
+    postprocess_sum = 0.0
+
     while True:
         # ==================== 1、读取视频的一帧 ====================
         # 读取一帧。
@@ -199,8 +205,32 @@ try:
         # 检测一张图片。
         # 官方检测器内部负责：
         # 图片预处理 → 调用板端运行库推理 → 后处理。
-        result = detector.predict(frame)
 
+        # 1、预处理：
+        # 包括尺寸处理、颜色格式转换、构造模型输入等。
+        preprocess_start = time.perf_counter()
+        prepared = detector.preprocess(frame)
+        preprocess_end = time.perf_counter()
+
+        # 2、调用板端运行库执行模型。
+        # 这里可能还包含运行库和数据搬运开销，
+        # 不能完全等同于芯片内部纯计算时间。
+        outputs = detector.infer(prepared)
+        infer_end = time.perf_counter()
+
+        # 3、后处理：
+        # 把模型输出变成检测框、置信度、类别，并还原到 frame 的坐标。
+        result = detector.postprocess(
+            outputs,
+            transform=prepared.transform,
+        )
+        postprocess_end = time.perf_counter()
+
+        preprocess_sum += preprocess_end - preprocess_start
+        infer_sum += infer_end - preprocess_end
+        postprocess_sum += postprocess_end - infer_end
+
+        
         # predict 内含：图片预处理 → BPU 推理 → 后处理。
         # 测到的是这三步的总时间，不能把它当作 BPU 单独的耗时
         t2 = time.perf_counter()
@@ -301,6 +331,20 @@ try:
                 f"当前目标数={len(result[0])}",
                 flush=True,  # 要求 Python 及时刷新这条统计输出。
             )
+
+            # ==================== 仅计算:预处理/BPU 调用/后处理 的时间 ====================
+            # to_ms 已经在你原来的统计代码中计算出来。
+            print(
+                f"预处理={preprocess_sum * to_ms:.1f} ms | "
+                f"BPU调用={infer_sum * to_ms:.1f} ms | "
+                f"后处理={postprocess_sum * to_ms:.1f} ms"
+            )
+
+            # 输出后，清零本段累计值。
+            preprocess_sum = 0.0
+            infer_sum = 0.0
+            postprocess_sum = 0.0
+            # ==================== 仅计算:预处理/BPU 调用/后处理 的时间 ====================
 
             # 本段统计结束，开始下一段，帧数和各阶段累计时间必须一起清零。
             # 这些清零语句要留在 if 里面，不能每处理一帧就执行。
