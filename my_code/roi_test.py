@@ -3,7 +3,7 @@ import numpy as np
 import os
 import time
 
-
+from tool_camera import set_camera
 
 if __name__ == "__main__":
     # ==========================================
@@ -21,6 +21,8 @@ if __name__ == "__main__":
         print(' Error: 无法打开 USB 摄像头！请检查 USB 连接和 /dev/videoX 设备号')
         exit()
 
+    set_camera(cap)
+
     # 有的 USB 相机只有 MJPG 格式才支持 640×480、120 FPS。
     # 这里向驱动请求该格式；是否支持，要以相机公布的模式和实际采集为准。
     # 设置图像传输格式
@@ -28,24 +30,25 @@ if __name__ == "__main__":
     # format_code = cv.VideoWriter_fourcc('M', 'J', 'P', 'G')
     # # 第二步：把这个格式编号交给摄像头。
     # cap.set(cv.CAP_PROP_FOURCC, format_code)
-    #每一张画面的宽度是 640 像素
-    cap.set(cv.CAP_PROP_FRAME_WIDTH, 1920)  
-    #高度：480 像素
-    cap.set(cv.CAP_PROP_FRAME_HEIGHT, 1080)  
-    #希望摄像头每秒提供 120 张图像
-    cap.set(cv.CAP_PROP_FPS, 120)   #FPS 的意思是“每秒多少帧”，一帧就是一张图像。
-    # 请求缩小缓存，部分驱动可能忽略此设置
-    cap.set(cv.CAP_PROP_BUFFERSIZE, 1)  #缓存”可以理解为：摄像头已经拍好了，但程序还没来得及处理的图像暂存区。这一行是尝试减少读取旧画面的情况
+
+    # #每一张画面的宽度是 640 像素
+    # cap.set(cv.CAP_PROP_FRAME_WIDTH, 1920)  
+    # #高度：480 像素
+    # cap.set(cv.CAP_PROP_FRAME_HEIGHT, 1080)  
+    # #希望摄像头每秒提供 120 张图像
+    # cap.set(cv.CAP_PROP_FPS, 120)   #FPS 的意思是“每秒多少帧”，一帧就是一张图像。
+    # # 请求缩小缓存，部分驱动可能忽略此设置
+    # cap.set(cv.CAP_PROP_BUFFERSIZE, 1)  #缓存”可以理解为：摄像头已经拍好了，但程序还没来得及处理的图像暂存区。这一行是尝试减少读取旧画面的情况
     print('驱动报告的宽、高、FPS：',
         cap.get(cv.CAP_PROP_FRAME_WIDTH), #cap.get(...)  查询：驱动报告它是多少。
         cap.get(cv.CAP_PROP_FRAME_HEIGHT),
         cap.get(cv.CAP_PROP_FPS)) #120.0 是驱动报告的配置值,不是用计时器实测出来的处理速度。
 
     #ROI
-    Y_ROI_TOP =   420   # ROI区域在整体图片里面，上面的像素坐标y
-    Y_ROI_BOTTOM = 580  # ROI区域在整体图片里面，下面的像素坐标y
-    X_ROI_TOP =   210   # ROI区域在整体图片里面，左面的像素坐标x
-    X_ROI_BOTTOM = 1590  # ROI区域在整体图片里面，右面的像素坐标x
+    Y_ROI_TOP =   270   # ROI区域在整体图片里面，上面的像素坐标y
+    Y_ROI_BOTTOM = 450  # ROI区域在整体图片里面，下面的像素坐标y
+    X_ROI_TOP =   0   # ROI区域在整体图片里面，左面的像素坐标x
+    X_ROI_BOTTOM = 1280  # ROI区域在整体图片里面，右面的像素坐标x
 
     try:
         while True:

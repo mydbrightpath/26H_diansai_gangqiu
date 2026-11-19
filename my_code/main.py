@@ -75,13 +75,13 @@ format_result = cap.set(
 # ==========================================
 # 2、可选：设置摄像头的分辨率（例如设置为 640x480保证处理流畅度，还可设置为1080p:1920x1080）
 # 实际是否支持取决于摄像头。
-width_result = cap.set(cv.CAP_PROP_FRAME_WIDTH, 1920)
-height_result = cap.set(cv.CAP_PROP_FRAME_HEIGHT, 1080)
+width_result = cap.set(cv.CAP_PROP_FRAME_WIDTH, 1280)
+height_result = cap.set(cv.CAP_PROP_FRAME_HEIGHT, 720)
 
 # 3、申请这一模式明确支持的 30 FPS。
 # 不再申请 120 FPS，因为摄像头不支持
 # “1920×1080 + MJPG + 120 FPS”这个组合。
-fps_result = cap.set(cv.CAP_PROP_FPS, 30)   #FPS 的意思是“每秒多少帧”，一帧就是一张图像
+fps_result = cap.set(cv.CAP_PROP_FPS, 60)   #FPS 的意思是“每秒多少帧”，一帧就是一张图像
 
 # 4、尝试减少驱动中的缓存帧数。
 # 摄像头或驱动可能不支持，不能保证一定生效。
@@ -109,11 +109,11 @@ camera_format(cap)
 # ==========================================
 # 4、集中放置需要你调整的参数
 # ==========================================
-# ROI
-Y_ROI_TOP =   420   # ROI区域在整体图片里面，上面的像素坐标y
-Y_ROI_BOTTOM = 580  # ROI区域在整体图片里面，下面的像素坐标y
-X_ROI_TOP =   210   # ROI区域在整体图片里面，左面的像素坐标x
-X_ROI_BOTTOM = 1590  # ROI区域在整体图片里面，右面的像素坐标x
+#ROI
+Y_ROI_TOP =   270   # ROI区域在整体图片里面，上面的像素坐标y
+Y_ROI_BOTTOM = 450  # ROI区域在整体图片里面，下面的像素坐标y
+X_ROI_TOP =   0   # ROI区域在整体图片里面，左面的像素坐标x
+X_ROI_BOTTOM = 1280  # ROI区域在整体图片里面，右面的像素坐标x
 
 REPORT_INTERVAL = 1.0  # 大约每 1 秒输出一次 FPS 和平均耗时。
 
