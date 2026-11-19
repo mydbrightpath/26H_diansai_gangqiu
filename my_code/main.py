@@ -3,9 +3,22 @@ from pathlib import Path
 import cv2 as cv
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from my_draw import draw_detections
 from tool_camera import camera_format
+
+# ==================== 测试部分 ====================
+# 测试当前opencv版本能否使用GStreamer
+# 查看 OpenCV 版本。
+# 启动时确认实际使用的是哪一份 OpenCV。
+print("OpenCV 版本：", cv.__version__)
+print("OpenCV 位置：", cv.__file__)
+
+# 只输出编译信息中与 GStreamer 有关的那一行。
+for information_line in cv.getBuildInformation().splitlines():
+    if "GStreamer" in information_line:
+        print(information_line)
 
 # ==================== 一、文件位置 ====================
 
@@ -42,72 +55,56 @@ CLASS_NAMES = {
     1: "ball",
 }
 
-# 3、摄像头配置
-# (1)打开摄像头
+# ==================== 3、GStreamer 摄像头配置 ====================
+# 3、GStreamer 摄像头配置
+# 使用的摄像头模式：
+# MJPG、1280×720、60 FPS。
+# GStreamer 的内部管线负责采集、解码和格式转换。
+camera_pipeline = (
+    "v4l2src device=/dev/video0 ! "
+    "image/jpeg,width=1280,height=720,framerate=60/1 ! "
+
+    # 解码前的队列最多保存一张待处理图片。
+    # 如果处理跟不上，丢弃较旧的图片，避免持续积压。
+    "queue max-size-buffers=1 max-size-bytes=0 "
+    "max-size-time=0 leaky=downstream ! "
+
+    # 解码 JPEG，并转换成当前检测器使用的 BGR 图片。
+    "jpegdec ! "
+    "videoconvert ! "
+    "video/x-raw,format=BGR ! "
+
+    # 将图片交给 OpenCV。
+    # 应用读取跟不上时，丢弃这个输出队列里的旧图片。
+    "appsink max-buffers=1 drop=true sync=false"
+)
+
+cap = cv.VideoCapture(
+    camera_pipeline,
+    cv.CAP_GSTREAMER,
+)
+
+if not cap.isOpened():
+    cap.release()
+    raise RuntimeError("OpenCV 通过 GStreamer 打开摄像头失败")
+
+print("GStreamer 摄像头打开成功")
+# ==================== 3、GStreamer 摄像头配置 ====================
+
+
+# # 4、多线程部分参数
+# # 先设为 None。
+# # 如果后面初始化失败，finally 也能判断是否需要关闭线程池。
+# capture_pool = None
+
+# 5、SSH会话地址配置
 #在linux终端上输入这行命令:echo $DISPLAY 输出的所有结果赋值过来,例如:'localhost:11.0'
 #这样就可以把图像直接显示出来
 os.environ['DISPLAY'] = 'localhost:10.0'
 
-# 打开 USB 摄像头
-# /dev/video0 是 Linux 下摄像头设备的路径。
-cap = cv.VideoCapture('/dev/video0',cv.CAP_V4L2)  #linux系统上的打开方法
-# cap = cv.VideoCapture(1)    #电脑上的打开方法
-
-# 检查是否成功打开。
-if not cap.isOpened():
-    raise RuntimeError("摄像头打开失败，请检查连接和设备路径")
-
-
-# (2)设置摄像头参数
-# 1、申请 MJPG 格式。
-# 从你的查询结果可知：
-# 1920×1080 的 MJPG 支持 30 FPS；
-# 1920×1080 的 YUYV 只支持 6 FPS。
-# 因此，先明确申请 MJPG，避免使用到低帧率模式。
-format_result = cap.set(
-    cv.CAP_PROP_FOURCC,
-    cv.VideoWriter_fourcc(*"MJPG"),
-)
 
 # ==========================================
-# 这一轮只测试格式变化，
-# 暂时不改变分辨率，因此原来的 ROI 坐标也先保留。
-# ==========================================
-# 2、可选：设置摄像头的分辨率（例如设置为 640x480保证处理流畅度，还可设置为1080p:1920x1080）
-# 实际是否支持取决于摄像头。
-width_result = cap.set(cv.CAP_PROP_FRAME_WIDTH, 1280)
-height_result = cap.set(cv.CAP_PROP_FRAME_HEIGHT, 720)
-
-# 3、申请这一模式明确支持的 30 FPS。
-# 不再申请 120 FPS，因为摄像头不支持
-# “1920×1080 + MJPG + 120 FPS”这个组合。
-fps_result = cap.set(cv.CAP_PROP_FPS, 60)   #FPS 的意思是“每秒多少帧”，一帧就是一张图像
-
-# 4、尝试减少驱动中的缓存帧数。
-# 摄像头或驱动可能不支持，不能保证一定生效。
-buffer_result = cap.set(cv.CAP_PROP_BUFFERSIZE, 1)
-#缓存”可以理解为：摄像头已经拍好了，但程序还没来得及处理的图像暂存区。这一行是尝试减少读取旧画面的情况
-
-# 5、查看各项设置调用是否被接受。
-# True 表示这次设置调用返回成功；
-# 最终仍要查询实际配置，并用计时结果验证。
-print("格式设置返回值：", format_result)
-print("宽度设置返回值：", width_result)
-print("高度设置返回值：", height_result)
-print("帧率设置返回值：", fps_result)
-print("缓存设置返回值：", buffer_result)
-
-# 6、查询驱动报告的最终配置。
-print('驱动报告的宽、高、FPS:',
-      cap.get(cv.CAP_PROP_FRAME_WIDTH), #cap.get(...)  查询：驱动报告它是多少。
-      cap.get(cv.CAP_PROP_FRAME_HEIGHT),
-      cap.get(cv.CAP_PROP_FPS)) #120.0 是驱动报告的配置值,不是用计时器实测出来的处理速度。
-
-camera_format(cap)
-
-
-# ==========================================
-# 4、集中放置需要你调整的参数
+# 6、集中放置需要你调整的参数
 # ==========================================
 # ROI
 Y_ROI_TOP =   270   # ROI区域在整体图片里面，上面的像素坐标y
@@ -148,12 +145,14 @@ try:
     detector = YoloDetect(config)
 
     #加载窗口
-    # 创建窗口，并指定为 "yolo inference"（允许自由调整大小/放大）
-    cv.namedWindow("yolo inference", cv.WINDOW_NORMAL)
-    #（可选）直接通过代码设定窗口的初始放大尺寸，比如宽 800、高 600
-    cv.resizeWindow("yolo inference", 1920, 1080)
-    #调整图片显示位置
-    cv.moveWindow("yolo inference", 10, 10)  # 原图窗口放在屏幕左侧 (10, 10) 位置
+    # 不需要显示时，完全不执行窗口初始化。
+    if SHOW_IMAGE:
+        # 创建窗口，并指定为 "yolo inference"（允许自由调整大小/放大）
+        cv.namedWindow("yolo inference", cv.WINDOW_NORMAL)
+        #（可选）直接通过代码设定窗口的初始放大尺寸，比如宽 800、高 600
+        cv.resizeWindow("yolo inference", 1920, 1080)
+        #调整图片显示位置
+        cv.moveWindow("yolo inference", 10, 10)  # 原图窗口放在屏幕左侧 (10, 10) 位置
 
     # 所有计数器在 while 外面初始化，才能累计一段时间内的帧数。
     frame_count = 0
@@ -240,6 +239,21 @@ try:
         # scores：对应的置信度
         # class_ids：对应的类别编号
         boxes, scores, class_ids = result
+
+        # ==================== 测试:过滤水管结果 ====================
+        # 当前模型：0 是水管，1 是钢球。
+        # 比较后得到一个布尔数组：
+        # 钢球位置是 True，其他位置是 False。
+        ball_mask = class_ids == 1
+
+        # 三组数据使用同一个筛选条件，确保仍然一一对应。
+        boxes = boxes[ball_mask]
+        scores = scores[ball_mask]
+        class_ids = class_ids[ball_mask]
+
+        # 后面的画框函数也只收到钢球结果。
+        result = boxes, scores, class_ids
+        # ==================== 测试:过滤水管结果 ====================
 
         # % 是取余数。
         # 当累计帧数为 0、30、60……时，余数为 0。
@@ -363,4 +377,6 @@ try:
 finally:
     # 正常退出或出现异常时，都释放摄像头并关闭窗口。
     cap.release()
-    cv.destroyAllWindows()
+    # 只有创建过显示窗口时，才执行窗口关闭操作。
+    if SHOW_IMAGE:
+        cv.destroyAllWindows()
