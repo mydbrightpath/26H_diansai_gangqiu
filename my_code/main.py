@@ -19,6 +19,7 @@ print("OpenCV 位置：", cv.__file__)
 for information_line in cv.getBuildInformation().splitlines():
     if "GStreamer" in information_line:
         print(information_line)
+# ==================== 测试部分 ====================
 
 # ==================== 一、文件位置 ====================
 
@@ -117,7 +118,7 @@ REPORT_INTERVAL = 1.0  # 大约每 1 秒输出一次 FPS 和平均耗时。
 
 # 是否打印详细调试信息。
 # False：仍然计算目标位置，只是不逐帧把它打印到终端。
-PRINT_DETAILS = True
+PRINT_DETAILS = False
 # 开启详细输出后，每隔多少帧打印一次。
 PRINT_EVERY = 30
 
@@ -150,7 +151,7 @@ try:
         # 创建窗口，并指定为 "yolo inference"（允许自由调整大小/放大）
         cv.namedWindow("yolo inference", cv.WINDOW_NORMAL)
         #（可选）直接通过代码设定窗口的初始放大尺寸，比如宽 800、高 600
-        cv.resizeWindow("yolo inference", 1920, 1080)
+        cv.resizeWindow("yolo inference", 1280, 720)
         #调整图片显示位置
         cv.moveWindow("yolo inference", 10, 10)  # 原图窗口放在屏幕左侧 (10, 10) 位置
 
@@ -161,14 +162,18 @@ try:
     fps = None
     report_start = time.perf_counter()
 
-    # 每30帧打印一次位置信息
-    total_frames_count = 0
 
     # 模型检测器优化测试：
     # 分别累计预处理、BPU 调用、后处理的时间。
     preprocess_sum = 0.0
     infer_sum = 0.0
     postprocess_sum = 0.0
+
+    #计画图、提交显示、窗口事件处理优化测试：
+    # 分别累计画图、提交显示、窗口事件处理的耗时。
+    paint_sum = 0.0
+    imshow_sum = 0.0
+    waitkey_sum = 0.0
 
     while True:
         # ==================== 1、读取视频的一帧 ====================
@@ -180,16 +185,20 @@ try:
         success, img = cap.read()
         t1 = time.perf_counter()
 
+        # 读取是否成功，必须每帧检查。
+        # 它与是否打印调试信息没有关系。
+        if not success or img is None:
+            print("读取摄像头画面失败")
+            break
+
         # % 是取余数。
         # 当累计帧数为 0、30、60……时，余数为 0。
         # 因此只在这些帧打印调试信息。
-        if PRINT_DETAILS and total_frames_count % PRINT_EVERY == 0:
+        # 调试信息才受打印开关控制。
+        if PRINT_DETAILS and total_frames % PRINT_EVERY == 0:
             print("--------------------")
-            if not success:
-                print("读取摄像头画面失败")
-                break
-
             print("读取成功，画面尺寸：", img.shape)
+
 
         # 裁剪ROI
         frame = img[Y_ROI_TOP:Y_ROI_BOTTOM, X_ROI_TOP:X_ROI_BOTTOM]
@@ -198,7 +207,7 @@ try:
         # % 是取余数。
         # 当累计帧数为 0、30、60……时，余数为 0。
         # 因此只在这些帧打印调试信息。
-        if PRINT_DETAILS and total_frames_count % PRINT_EVERY == 0:
+        if PRINT_DETAILS and total_frames % PRINT_EVERY == 0:
             print("正在检测图片……")
 
         # 检测一张图片。
@@ -258,7 +267,7 @@ try:
         # % 是取余数。
         # 当累计帧数为 0、30、60……时，余数为 0。
         # 因此只在这些帧打印调试信息。
-        if PRINT_DETAILS and total_frames_count % PRINT_EVERY == 0:
+        if PRINT_DETAILS and total_frames % PRINT_EVERY == 0:
             print(f"检测完成，共发现 {len(boxes)} 个目标。")
 
         # zip 会把同一个目标的框、置信度、类别编号配在一起。
@@ -278,7 +287,7 @@ try:
             # % 是取余数。
             # 当累计帧数为 0、30、60……时，余数为 0。
             # 因此只在这些帧打印调试信息。
-            if PRINT_DETAILS and total_frames_count % PRINT_EVERY == 0:
+            if PRINT_DETAILS and total_frames % PRINT_EVERY == 0:
                 # 有目标时的处理逻辑
                 print(f"类别：{class_name}")
                 print(f"置信度：{float(score):.3f}")
@@ -292,14 +301,28 @@ try:
         # ==================== 4、显示图片 ====================
         t3 = time.perf_counter()
 
+
         if SHOW_IMAGE:
-            # 每帧画一次所有检测结果。
-            plotted = draw_detections(frame,result)
-            
-            cv.imshow("yolo inference",plotted)
+            # 1、制作画好检测框的图片。
+            paint_start = time.perf_counter()
+            plotted = draw_detections(frame, result)
+            paint_end = time.perf_counter()
+
+            # 2、把图片提交给窗口。
+            cv.imshow("yolo inference", plotted)
+            imshow_end = time.perf_counter()
+
+            # 3、处理窗口事件并读取按键。
             i = cv.waitKey(1)
-            if i == ord('q'):
+            waitkey_end = time.perf_counter()
+
+            paint_sum += paint_end - paint_start
+            imshow_sum += imshow_end - paint_end
+            waitkey_sum += waitkey_end - imshow_end
+
+            if i == ord("q"):
                 break
+
 
         t4 = time.perf_counter()
 
@@ -322,6 +345,7 @@ try:
         # 两者相减，才是本次实际经过的秒数。
         elapsed = t4 - report_start
 
+        # ==================== 输出 ====================
         # REPORT_INTERVAL = 1.0 表示至少经过约 1 秒后，再输出一次统计。
         # 这里不是暂停 1 秒，也不是要求每秒只能处理一帧。
         if elapsed >= REPORT_INTERVAL:
@@ -359,6 +383,20 @@ try:
             infer_sum = 0.0
             postprocess_sum = 0.0
             # ==================== 仅计算:预处理/BPU 调用/后处理 的时间 ====================
+
+
+            # ==================== 仅计算:画图/提交显示/窗口事件处理 的时间 ====================
+            print(
+                f"制作检测图={paint_sum * to_ms:.1f} ms | "
+                f"imshow={imshow_sum * to_ms:.1f} ms | "
+                f"waitKey={waitkey_sum * to_ms:.1f} ms"
+            )
+
+            # 清零本段累计值，开始下一段统计。
+            paint_sum = 0.0
+            imshow_sum = 0.0
+            waitkey_sum = 0.0
+            # ==================== 仅计算:画图/提交显示/窗口事件处理 的时间 ====================
 
             # 本段统计结束，开始下一段，帧数和各阶段累计时间必须一起清零。
             # 这些清零语句要留在 if 里面，不能每处理一帧就执行。
