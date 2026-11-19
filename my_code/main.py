@@ -109,13 +109,20 @@ camera_format(cap)
 # ==========================================
 # 4、集中放置需要你调整的参数
 # ==========================================
-#ROI
+# ROI
 Y_ROI_TOP =   270   # ROI区域在整体图片里面，上面的像素坐标y
 Y_ROI_BOTTOM = 450  # ROI区域在整体图片里面，下面的像素坐标y
 X_ROI_TOP =   0   # ROI区域在整体图片里面，左面的像素坐标x
 X_ROI_BOTTOM = 1280  # ROI区域在整体图片里面，右面的像素坐标x
 
+# 帧率打印
 REPORT_INTERVAL = 1.0  # 大约每 1 秒输出一次 FPS 和平均耗时。
+
+# 是否打印详细调试信息。
+# False：仍然计算目标位置，只是不逐帧把它打印到终端。
+PRINT_DETAILS = True
+# 开启详细输出后，每隔多少帧打印一次。
+PRINT_EVERY = 30
 
 
 # ==================== 三、主程序 ====================
@@ -152,8 +159,10 @@ try:
     fps = None
     report_start = time.perf_counter()
 
+    # 每30帧打印一次位置信息
+    total_frames_count = 0
+
     while True:
-        print("--------------------")
         # ==================== 1、读取视频的一帧 ====================
         # 读取一帧。
         # success：是否读取成功。
@@ -163,20 +172,30 @@ try:
         success, img = cap.read()
         t1 = time.perf_counter()
 
-        if not success:
-            print("读取摄像头画面失败")
-            break
+        # % 是取余数。
+        # 当累计帧数为 0、30、60……时，余数为 0。
+        # 因此只在这些帧打印调试信息。
+        if PRINT_DETAILS and total_frames_count % PRINT_EVERY == 0:
+            print("--------------------")
+            if not success:
+                print("读取摄像头画面失败")
+                break
 
-        print("读取成功，画面尺寸：", img.shape)
+            print("读取成功，画面尺寸：", img.shape)
 
         # 裁剪ROI
         frame = img[Y_ROI_TOP:Y_ROI_BOTTOM, X_ROI_TOP:X_ROI_BOTTOM]
 
         # ==================== 2、目标检测 ====================
+        # % 是取余数。
+        # 当累计帧数为 0、30、60……时，余数为 0。
+        # 因此只在这些帧打印调试信息。
+        if PRINT_DETAILS and total_frames_count % PRINT_EVERY == 0:
+            print("正在检测图片……")
+
         # 检测一张图片。
         # 官方检测器内部负责：
         # 图片预处理 → 调用板端运行库推理 → 后处理。
-        print("正在检测图片……")
         result = detector.predict(frame)
 
         # predict 内含：图片预处理 → BPU 推理 → 后处理。
@@ -189,7 +208,11 @@ try:
         # class_ids：对应的类别编号
         boxes, scores, class_ids = result
 
-        print(f"检测完成，共发现 {len(boxes)} 个目标。")
+        # % 是取余数。
+        # 当累计帧数为 0、30、60……时，余数为 0。
+        # 因此只在这些帧打印调试信息。
+        if PRINT_DETAILS and total_frames_count % PRINT_EVERY == 0:
+            print(f"检测完成，共发现 {len(boxes)} 个目标。")
 
         # zip 会把同一个目标的框、置信度、类别编号配在一起。
         for box, score, class_id in zip(boxes, scores, class_ids):
@@ -204,7 +227,11 @@ try:
 
             # 有目标才打印，防止没有目标时报错：
             # NameError: name 'class_name' is not defined
-            if boxes is not None and len(boxes) > 0:
+
+            # % 是取余数。
+            # 当累计帧数为 0、30、60……时，余数为 0。
+            # 因此只在这些帧打印调试信息。
+            if PRINT_DETAILS and total_frames_count % PRINT_EVERY == 0:
                 # 有目标时的处理逻辑
                 print(f"类别：{class_name}")
                 print(f"置信度：{float(score):.3f}")
