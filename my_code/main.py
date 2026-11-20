@@ -126,7 +126,7 @@ if not cap.isOpened():
     raise RuntimeError("摄像头打开失败")
 
 # ==================== 测试部分 ====================
-print("本次使用 GStreamer：", USE_GSTREAMER)
+print("本次使用 GStreamer:", USE_GSTREAMER)
 print("OpenCV 版本：", cv.__version__)
 print("OpenCV 位置：", cv.__file__)
 # ==================== 测试部分 ====================
@@ -165,7 +165,7 @@ REPORT_INTERVAL = 1.0  # 大约每 1 秒输出一次 FPS 和平均耗时。
 
 # 是否打印详细调试信息。
 # False：仍然计算目标位置，只是不逐帧把它打印到终端。
-PRINT_DETAILS = False
+PRINT_DETAILS = True
 # 开启详细输出后，每隔多少帧打印一次。
 PRINT_EVERY = 30
 
@@ -281,9 +281,16 @@ try:
         if PRINT_DETAILS and total_frames % PRINT_EVERY == 0:
             print("--------------------")
             print("读取成功，画面尺寸：", img.shape)
+            
+            # OpenCV 有时可以查询到管线帧率，
+            # 但某些 GStreamer 管线会返回 0 或不准确的值。
+            if USE_GSTREAMER:
+                print("OpenCV 报告的摄像头帧率(GStreamer):", cap.get(cv.CAP_PROP_FPS), "FPS")
 
         # ==================== 1、裁剪ROI ====================
-        frame = img[Y_ROI_TOP:Y_ROI_BOTTOM, X_ROI_TOP:X_ROI_BOTTOM]
+        # frame = img[Y_ROI_TOP:Y_ROI_BOTTOM, X_ROI_TOP:X_ROI_BOTTOM]
+        # 测试：
+        frame = img[Y_ROI_TOP-100:Y_ROI_BOTTOM+100, X_ROI_TOP:X_ROI_BOTTOM]
 
         # ==================== 2、目标检测 ====================
         # % 是取余数。
@@ -331,20 +338,20 @@ try:
         # class_ids：对应的类别编号
         boxes, scores, class_ids = result
 
-        # ==================== 测试:过滤水管结果 ====================
-        # 当前模型：0 是水管，1 是钢球。
-        # 比较后得到一个布尔数组：
-        # 钢球位置是 True，其他位置是 False。
-        ball_mask = class_ids == 1
+        # # ==================== 测试:过滤水管结果 ====================
+        # # 当前模型：0 是水管，1 是钢球。
+        # # 比较后得到一个布尔数组：
+        # # 钢球位置是 True，其他位置是 False。
+        # ball_mask = class_ids == 1
 
-        # 三组数据使用同一个筛选条件，确保仍然一一对应。
-        boxes = boxes[ball_mask]
-        scores = scores[ball_mask]
-        class_ids = class_ids[ball_mask]
+        # # 三组数据使用同一个筛选条件，确保仍然一一对应。
+        # boxes = boxes[ball_mask]
+        # scores = scores[ball_mask]
+        # class_ids = class_ids[ball_mask]
 
-        # 后面的画框函数也只收到钢球结果。
-        result = boxes, scores, class_ids
-        # ==================== 测试:过滤水管结果 ====================
+        # # 后面的画框函数也只收到钢球结果。
+        # result = boxes, scores, class_ids
+        # # ==================== 测试:过滤水管结果 ====================
 
         # % 是取余数。
         # 当累计帧数为 0、30、60……时，余数为 0。
