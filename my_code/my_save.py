@@ -1,6 +1,6 @@
 import cv2 as cv
 import os
-
+import time
 
 from tool_camera import camera_format
 
@@ -63,3 +63,23 @@ print('驱动报告的宽、高、FPS:',
       cap.get(cv.CAP_PROP_FPS)) #120.0 是驱动报告的配置值,不是用计时器实测出来的处理速度。
 
 camera_format(cap)
+
+
+
+
+
+while True:
+    # ==================== 1、读取视频的一帧 ====================
+    # 读取一帧:
+    # success：是否读取成功。
+    # frame：读取到的图片，后面可以交给检测器。
+    # perf_counter 是用来精确测量时间间隔的，单位为秒。
+    t0 = time.perf_counter()
+    success, img = cap.read()
+    t1 = time.perf_counter()
+
+    # 读取是否成功，必须每帧检查。
+    # 它与是否打印调试信息没有关系。
+    if not success or img is None:
+        print("读取摄像头画面失败")
+        break

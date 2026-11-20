@@ -4,22 +4,14 @@ import cv2 as cv
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
+# Python 标准库提供的线程池。
+from concurrent.futures import ThreadPoolExecutor
 
 from my_draw import draw_detections
 from tool_camera import camera_format
 
-# ==================== 测试部分 ====================
-# 测试当前opencv版本能否使用GStreamer
-# 查看 OpenCV 版本。
-# 启动时确认实际使用的是哪一份 OpenCV。
-print("OpenCV 版本：", cv.__version__)
-print("OpenCV 位置：", cv.__file__)
 
-# 只输出编译信息中与 GStreamer 有关的那一行。
-for information_line in cv.getBuildInformation().splitlines():
-    if "GStreamer" in information_line:
-        print(information_line)
-# ==================== 测试部分 ====================
+
 
 # ==================== 一、文件位置 ====================
 
@@ -56,52 +48,107 @@ CLASS_NAMES = {
     1: "ball",
 }
 
-# ==================== 3、GStreamer 摄像头配置 ====================
-# 3、GStreamer 摄像头配置
+# ==================== 3、摄像头配置 ====================
+# GStreamer 摄像头配置
 # 使用的摄像头模式：
 # MJPG、1280×720、60 FPS。
 # GStreamer 的内部管线负责采集、解码和格式转换。
 camera_pipeline = (
+    # 1、从 USB 摄像头读取数据。
     "v4l2src device=/dev/video0 ! "
+    # 2、申请摄像头支持的压缩格式、分辨率、帧率
     "image/jpeg,width=1280,height=720,framerate=60/1 ! "
 
+    # 3、在 JPEG 解码之前设置一个小队列。
+    # max-size-buffers=1：此队列最多保存一张待处理图片。
+    # max-size-bytes=0、max-size-time=0：关闭另外两种容量限制。
+    # leaky=downstream：队列满时，丢弃较旧的图片。
     # 解码前的队列最多保存一张待处理图片。
     # 如果处理跟不上，丢弃较旧的图片，避免持续积压。
     "queue max-size-buffers=1 max-size-bytes=0 "
     "max-size-time=0 leaky=downstream ! "
 
-    # 解码 JPEG，并转换成当前检测器使用的 BGR 图片。
+    # 4、JPEG 解码。
+    # 这个示例使用 jpegdec，不能直接把它理解成硬件解码。
     "jpegdec ! "
+    # 5、转换成 OpenCV 和当前检测器使用的 BGR 图片。
     "videoconvert ! "
     "video/x-raw,format=BGR ! "
 
+    # 6、把图片提供给 OpenCV。
+    # max-buffers=1：在这个输出队列中最多保留一张待取图片。
+    # drop=true：应用取图跟不上时，丢弃旧图片。
+    # sync=false：不额外等待管线时钟来安排交付。
+    #
+    # 注意：这不是说摄像头、驱动、解码器、Python 加起来
+    # 总共只有一张缓存图片。
     # 将图片交给 OpenCV。
     # 应用读取跟不上时，丢弃这个输出队列里的旧图片。
     "appsink max-buffers=1 drop=true sync=false"
 )
 
-cap = cv.VideoCapture(
-    camera_pipeline,
-    cv.CAP_GSTREAMER,
-)
+# ===== 选择取帧方式 =====
+# 第一轮设置 True，测试 GStreamer。
+# 程序退出后，第二轮改成 False，测试 V4L2。
+USE_GSTREAMER = True
+
+if USE_GSTREAMER:
+    # camera_pipeline 继续使用你已经测试成功的管线：
+    # MJPG、1280×720、60 FPS。
+    cap = cv.VideoCapture(
+        camera_pipeline,
+        cv.CAP_GSTREAMER,
+    )
+else:
+    # 使用同一个摄像头，但换成 V4L2 后端。
+    cap = cv.VideoCapture(
+        "/dev/video0",
+        cv.CAP_V4L2,
+    )
+
+    if cap.isOpened():
+        # 两种后端使用相同的摄像头格式、尺寸和帧率，
+        # 才能更公平地比较。
+        cap.set(
+            cv.CAP_PROP_FOURCC,
+            cv.VideoWriter_fourcc(*"MJPG"),
+        )
+        cap.set(cv.CAP_PROP_FRAME_WIDTH, 1280)
+        cap.set(cv.CAP_PROP_FRAME_HEIGHT, 720)
+        cap.set(cv.CAP_PROP_FPS, 60)
+
+        # 驱动是否真正采用该缓存设置，需要实测。
+        cap.set(cv.CAP_PROP_BUFFERSIZE, 1)
+# ===== 选择取帧方式 =====
 
 if not cap.isOpened():
     cap.release()
-    raise RuntimeError("OpenCV 通过 GStreamer 打开摄像头失败")
+    raise RuntimeError("摄像头打开失败")
 
-print("GStreamer 摄像头打开成功")
-# ==================== 3、GStreamer 摄像头配置 ====================
+# ==================== 测试部分 ====================
+print("本次使用 GStreamer：", USE_GSTREAMER)
+print("OpenCV 版本：", cv.__version__)
+print("OpenCV 位置：", cv.__file__)
+# ==================== 测试部分 ====================
+
+# ==================== 3、摄像头配置 ====================
 
 
-# # 4、多线程部分参数
-# # 先设为 None。
-# # 如果后面初始化失败，finally 也能判断是否需要关闭线程池。
-# capture_pool = None
 
-# 5、SSH会话地址配置
+# 4、SSH会话地址配置
 #在linux终端上输入这行命令:echo $DISPLAY 输出的所有结果赋值过来,例如:'localhost:11.0'
 #这样就可以把图像直接显示出来
 os.environ['DISPLAY'] = 'localhost:10.0'
+
+# 5、变量初始化
+# (1)多线程：
+# 初始设为 None，表示暂时还没有创建线程池、没有安排取帧任务,所以先用 None 表示
+# 这样即使后面初始化失败，finally 也能安全判断是否需要清理。
+# 多线程工具本身:
+capture_pool = None     # 多线程,capture_pool 是线程池对象
+# 多线程正在执行的某一次读取任务:
+next_frame = None       # next_frame 是后台读取任务,它是一个任务对象,
+                        # 创建后表示后台线程正在执行 cap.read()
 
 
 # ==========================================
@@ -124,6 +171,14 @@ PRINT_EVERY = 30
 
 # 是否实时在图片上显示结果
 SHOW_IMAGE = True     # 改成 False，可以测试不显示时的处理速度。
+
+# 是否开启多线程,让读取下一张图片和当前图片的检测同时进行
+# False：不使用 Python 后台线程提前取帧
+# True：使用 Python 后台线程提前取帧,后台提前读取下一帧,主线程处理当前图片(多线程)
+# 建议先用 False 测试，再改成 True 对比。
+USE_PREFETCH = True
+
+
 
 
 # ==================== 三、主程序 ====================
@@ -175,32 +230,59 @@ try:
     imshow_sum = 0.0
     waitkey_sum = 0.0
 
+    # 可选：提前读取下一帧 
+    # 如果用户选择开启提前取帧，就执行下面的代码
+    if USE_PREFETCH:
+        # (1)创建一个线程池:
+        # max_workers=1表示只使用一个后台线程。
+        # 不能让多个线程同时读取同一个 cap。
+        capture_pool = ThreadPoolExecutor(max_workers=1)
+
+        # (2)把第一次 cap.read 交给后台线程:
+        # 注意这里写 cap.read，不写 cap.read()：
+        # cap.read   表示把“这个操作”交给线程池,表示“这个函数本身”。
+        # cap.read() 表示现在就执行读取，再把返回结果传进去;表示“现在立刻执行这个函数”。
+        next_frame = capture_pool.submit(cap.read)
+
     while True:
         # ==================== 1、读取视频的一帧 ====================
-        # 读取一帧。
-        # success：是否读取成功。
-        # frame：读取到的图片，后面可以交给检测器。
-         # perf_counter 是用来精确测量时间间隔的，单位为秒。
         t0 = time.perf_counter()
-        success, img = cap.read()
+
+        # 可选：提前读取下一帧 
+        # 如果用户选择开启提前取帧，就执行下面的代码
+        if USE_PREFETCH:
+            # 获取后台取帧任务的结果:
+            # 如果图片已经准备好，就直接返回；
+            # 如果还没准备好，就在这里等待。
+            success, img = next_frame.result()
+        else:
+            # 不使用 Python 提前取帧时，由主线程直接读取。
+            # GStreamer 内部仍然可以持续采集和解码。
+            success, img = cap.read()
+
         t1 = time.perf_counter()
 
-        # 读取是否成功，必须每帧检查。
-        # 它与是否打印调试信息没有关系。
         if not success or img is None:
             print("读取摄像头画面失败")
             break
 
+        if USE_PREFETCH:
+            # 当前这一帧已经交给主线程。
+            # 立即让后台开始读取下一帧。
+            #
+            # 后面裁剪 ROI、检测、显示当前图片时，
+            # 后台可以同时准备下一张图片。
+            next_frame = capture_pool.submit(cap.read)
+
+        # 调试信息打印：
         # % 是取余数。
         # 当累计帧数为 0、30、60……时，余数为 0。
-        # 因此只在这些帧打印调试信息。
-        # 调试信息才受打印开关控制。
+        # 因此只在这些帧打印调试信息。调试信息才受打印开关控制。
         if PRINT_DETAILS and total_frames % PRINT_EVERY == 0:
             print("--------------------")
             print("读取成功，画面尺寸：", img.shape)
 
-
-        # 裁剪ROI
+        # ==================== 1、裁剪ROI ====================
         frame = img[Y_ROI_TOP:Y_ROI_BOTTOM, X_ROI_TOP:X_ROI_BOTTOM]
 
         # ==================== 2、目标检测 ====================
@@ -335,7 +417,7 @@ try:
 
         # 保留原来的变量名称，但要按计时点的位置理解它们的含义。
         # 时间单位都是“秒”，这里先累计，输出时再换算为每帧平均毫秒数。
-        capture_sum += t1 - t0  # cap.read() 的时间。
+        capture_sum += t1 - t0  # cap.read() 的时间。/主线程从开始请求结果，到拿到结果花了多久。
         predict_sum += t2 - t1  # 读取后的打印 + ROI 裁剪 + 检测，不是纯检测。
         draw_sum += t3 - t2     # 结果解析、目标信息打印
         display_sum += t4 - t3  # 画框、显示和窗口按键处理。
@@ -359,10 +441,15 @@ try:
             to_ms = 1000.0 / frame_count
 
             # “平均每帧”包含主循环各项工作的时间。
+            print(f"处理FPS={fps:.1f} | 平均每帧={elapsed * to_ms:.1f} ms | ")
+
             # 分阶段名称按实际代码范围标注，避免误以为测到了纯推理耗时。
+            #
+            if USE_PREFETCH:
+                print(f"主线程取图等待/读取={capture_sum * to_ms:.1f} ms | ")
+            else:
+                print(f"取帧={capture_sum * to_ms:.1f} ms | ")
             print(
-                f"处理FPS={fps:.1f} | 平均每帧={elapsed * to_ms:.1f} ms | "
-                f"取帧={capture_sum * to_ms:.1f} ms | "
                 f"读取后的打印/ROI 裁剪/检测={predict_sum * to_ms:.1f} ms | "
                 f"结果解析/目标信息打印={draw_sum * to_ms:.1f} ms | "
                 f"画框/显示/窗口按键处理={display_sum * to_ms:.1f} ms | "
@@ -409,10 +496,23 @@ try:
             report_start = t4
 
 
-
-
-
+except KeyboardInterrupt:
+    # 无图像窗口时，可以在终端按 Ctrl+C 退出。
+    print("\n收到 Ctrl+C，准备退出")
 finally:
+    # 尝试取消还没有开始的后台取帧任务。
+    #
+    # 注意：cancel() 不能强行中断已经执行中的 cap.read()。
+    if next_frame is not None:
+        next_frame.cancel()
+
+    # 先等待后台线程结束，再释放摄像头。
+    #
+    # 不能在线程仍然读摄像头时，直接把 cap 释放掉。
+    if capture_pool is not None:
+        capture_pool.shutdown(wait=True)
+
+    
     # 正常退出或出现异常时，都释放摄像头并关闭窗口。
     cap.release()
     # 只有创建过显示窗口时，才执行窗口关闭操作。
