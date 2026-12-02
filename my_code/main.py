@@ -9,9 +9,14 @@ from concurrent.futures import ThreadPoolExecutor
 
 from my_draw import draw_detections
 from tool_camera import camera_format
+from tool_pyserial import send_data,receive_data
 
 
+# 运行程序命令：
+# PYTHONPATH=/usr/lib/python3/dist-packages /usr/bin/python /root/rdk_deploy/26H_diansai_gangqiu/my_code/main.py
 
+# 查当前连接的摄像头命令：
+# v4l2-ctl --list-devices 或 ls /dev/video*
 
 # ==================== 一、文件位置 ====================
 
