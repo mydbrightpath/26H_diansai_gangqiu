@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from my_draw import draw_detections
 from tool_camera import camera_format
-from tool_pyserial import send_data,receive_data
+from tool_pyserial import send_data,receive_data,SerStatus
 from tool_ball_motion import calculate_motion
 
 
@@ -576,7 +576,19 @@ try:
             sample_time=sample_time,
         )
 
-        # ==================== 3.5、转换为整数，并发送给主控 ====================
+        # ==================== 3.5、接收主控传来的命令 ====================
+        # 接收反馈（如果有）
+        # 不直接赋值给ser_status，而是先接收一个临时变量temp_status，
+        # 如果它不是 None，我们再更新状态。
+        temp_status = receive_data() 
+
+        # 如果收到了有效状态，才更新 ser_status
+        if temp_status is not None:
+            ser_status = temp_status
+        
+        
+
+        # ==================== 3.6、转换为整数，并发送给主控 ====================
         # 模块的返回情况：
         #
         # 目标丢失：
@@ -593,8 +605,10 @@ try:
         #
         # SEND_MOTION_DATA 只控制发送。
         # 关闭发送时，上面的运动计算仍然继续。
-        if SEND_MOTION_DATA and velocity_mm_s is not None:
 
+        # 发送信息给主控
+        if SEND_MOTION_DATA and ser_status== SerStatus.START and velocity_mm_s is not None:
+        # if SEND_MOTION_DATA and velocity_mm_s is not None:
             # 位置单位：mm。
             # 放大后保留到整数，适配 int16 协议。
             position_send = int(
@@ -636,6 +650,11 @@ try:
             #
             # 运动计算和发送在每帧执行，
             # 这里只降低终端打印频率。
+
+            # 打印当前是否进行串口持续发送
+            print({ser_status})
+
+            # 打印当前小球位置、速度、加速度
             if position_mm is None:
                 print("钢球运动数据无效：缺少水管或钢球位置")
 
