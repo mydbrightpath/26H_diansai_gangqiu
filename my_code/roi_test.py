@@ -45,15 +45,12 @@ if __name__ == "__main__":
         cap.get(cv.CAP_PROP_FPS)) #120.0 是驱动报告的配置值,不是用计时器实测出来的处理速度。
 
     #ROI
-    # Y_ROI_TOP =   270   # ROI区域在整体图片里面，上面的像素坐标y
-    # Y_ROI_BOTTOM = 450  # ROI区域在整体图片里面，下面的像素坐标y
-    # X_ROI_TOP =   0   # ROI区域在整体图片里面，左面的像素坐标x
-    # X_ROI_BOTTOM = 1280  # ROI区域在整体图片里面，右面的像素坐标x
-
-    Y_ROI_TOP =   300   # ROI区域在整体图片里面，上面的像素坐标y
-    Y_ROI_BOTTOM = 480  # ROI区域在整体图片里面，下面的像素坐标y
+    Y_ROI_TOP =   270   # ROI区域在整体图片里面，上面的像素坐标y
+    Y_ROI_BOTTOM = 450  # ROI区域在整体图片里面，下面的像素坐标y
     X_ROI_TOP =   0   # ROI区域在整体图片里面，左面的像素坐标x
     X_ROI_BOTTOM = 1280  # ROI区域在整体图片里面，右面的像素坐标x
+
+
 
     try:
         while True:

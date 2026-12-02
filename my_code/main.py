@@ -167,12 +167,22 @@ X_ROI_BOTTOM = 1280  # ROI区域在整体图片里面，右面的像素坐标x
 
 # 帧率打印
 REPORT_INTERVAL = 1.0  # 大约每 1 秒输出一次 FPS 和平均耗时。
+# 是否打印帧率
+PRINT_FPS = False
 
-# 是否打印详细调试信息。
+# 是否打印详细调试信息(不包括帧率、串口传输数据 的打印)
 # False：仍然计算目标位置，只是不逐帧把它打印到终端。
-PRINT_DETAILS = True
+PRINT_DETAILS = False
 # 开启详细输出后，每隔多少帧打印一次。
 PRINT_EVERY = 30
+# 是否打印摄像头相关数据
+# (包括在详细调试信息里面,打开PRINT_DETAILS和PRINT_CAM才能显示)
+PRINT_CAM = False
+
+# 是否打印串口发送的数据
+PRINT_SER = True
+# 开启打印串口发送的数据后，每隔多少帧打印一次
+SER_INTERVAL = 1
 
 # 是否实时在图片上显示结果
 SHOW_IMAGE = True     # 改成 False，可以测试不显示时的处理速度。
@@ -259,15 +269,15 @@ try:
             # 获取后台取帧任务的结果:
             # 如果图片已经准备好，就直接返回；
             # 如果还没准备好，就在这里等待。
-            success, img = next_frame.result()
+            success, frame = next_frame.result()
         else:
             # 不使用 Python 提前取帧时，由主线程直接读取。
             # GStreamer 内部仍然可以持续采集和解码。
-            success, img = cap.read()
+            success, frame = cap.read()
 
         t1 = time.perf_counter()
 
-        if not success or img is None:
+        if not success or frame is None:
             print("读取摄像头画面失败")
             break
 
@@ -283,25 +293,25 @@ try:
         # % 是取余数。
         # 当累计帧数为 0、30、60……时，余数为 0。
         # 因此只在这些帧打印调试信息。调试信息才受打印开关控制。
-        if PRINT_DETAILS and total_frames % PRINT_EVERY == 0:
+        if PRINT_DETAILS and PRINT_CAM and total_frames % PRINT_EVERY == 0:
             print("--------------------")
-            print("读取成功，画面尺寸：", img.shape)
+            print("读取成功，画面尺寸：", frame.shape)
             
             # OpenCV 有时可以查询到管线帧率，
             # 但某些 GStreamer 管线会返回 0 或不准确的值。
             if USE_GSTREAMER:
                 print("OpenCV 报告的摄像头帧率(GStreamer):", cap.get(cv.CAP_PROP_FPS), "FPS")
 
-        # ==================== 1、裁剪ROI ====================
+        # ==================== 1、裁剪ROI——不使用ROI ====================
         # frame = img[Y_ROI_TOP:Y_ROI_BOTTOM, X_ROI_TOP:X_ROI_BOTTOM]
         # 测试：
-        frame = img[Y_ROI_TOP-100:Y_ROI_BOTTOM+100, X_ROI_TOP:X_ROI_BOTTOM]
+        # frame = img[Y_ROI_TOP-100:Y_ROI_BOTTOM+100, X_ROI_TOP:X_ROI_BOTTOM]
 
         # ==================== 2、目标检测 ====================
         # % 是取余数。
         # 当累计帧数为 0、30、60……时，余数为 0。
         # 因此只在这些帧打印调试信息。
-        if PRINT_DETAILS and total_frames % PRINT_EVERY == 0:
+        if PRINT_DETAILS and PRINT_CAM and total_frames % PRINT_EVERY == 0:
             print("正在检测图片……")
 
         # 检测一张图片。
@@ -361,20 +371,38 @@ try:
         # % 是取余数。
         # 当累计帧数为 0、30、60……时，余数为 0。
         # 因此只在这些帧打印调试信息。
+        # 1、调试时查看yolo检测信息打印逻辑
+        #
         if PRINT_DETAILS and total_frames % PRINT_EVERY == 0:
             print(f"检测完成，共发现 {len(boxes)} 个目标。")
 
         # zip 会把同一个目标的框、置信度、类别编号配在一起。
         for box, score, class_id in zip(boxes, scores, class_ids):
+            #-------------------------------------------------
+            # 传输数据处理部分——各目标统一处理部分
+            # 取出其关键参数
+            #-------------------------------------------------
             # ROI中的坐标——也许不用转换？直接把这个传给主控？
             x1, y1, x2, y2 = box
           
             class_id = int(class_id)
+            # 通过键获取字典的值
             class_name = CLASS_NAMES.get(class_id, f"unknown_{class_id}")
 
             center_x = (x1 + x2) / 2
             center_y = (y1 + y2) / 2
 
+            #-------------------------------------------------
+            # 传输数据处理部分——水管部分
+            # 
+            #-------------------------------------------------
+            if class_id == 0:
+                # 计算水管当前长度
+                shuiguan_length = x2 - x1
+
+            #------------------------------------------------------
+            # 信息打印部分
+            #------------------------------------------------------
             # 有目标才打印，防止没有目标时报错：
             # NameError: name 'class_name' is not defined
 
@@ -383,6 +411,7 @@ try:
             # 因此只在这些帧打印调试信息。
             if PRINT_DETAILS and total_frames % PRINT_EVERY == 0:
                 # 有目标时的处理逻辑
+                # 1、调试时查看yolo检测信息打印逻辑
                 print(f"类别：{class_name}")
                 print(f"置信度：{float(score):.3f}")
                 print(
@@ -390,6 +419,10 @@ try:
                     f"{x2:.1f}, {y2:.1f})"
                 )
                 print(f"中心坐标：({center_x:.1f}, {center_y:.1f})")
+            
+            # 2、调试时查看串口发送数据(位置、速度、加速度)逻辑
+            if PRINT_SER and total_frames % SER_INTERVAL == 0:
+                print(f"水管长度：{shuiguan_length}")
 
 
         # ==================== 4、显示图片 ====================
@@ -442,7 +475,7 @@ try:
         # ==================== 输出 ====================
         # REPORT_INTERVAL = 1.0 表示至少经过约 1 秒后，再输出一次统计。
         # 这里不是暂停 1 秒，也不是要求每秒只能处理一帧。
-        if elapsed >= REPORT_INTERVAL:
+        if PRINT_FPS and elapsed >= REPORT_INTERVAL:
             # FPS = 本段完成的帧数 / 本段实际经过的秒数。
             # 例如 1.2 秒完成 12 帧，FPS = 12 / 1.2 = 10。
             # 不能固定除以 REPORT_INTERVAL，因为实际耗时可能已经超过 1 秒。
