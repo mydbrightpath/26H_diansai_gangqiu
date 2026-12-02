@@ -3,6 +3,7 @@ from pathlib import Path
 import cv2 as cv
 import os
 import time
+import serial  # 导入串口通信库 (pyserial)
 from concurrent.futures import ThreadPoolExecutor
 # Python 标准库提供的线程池。
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from my_draw import draw_detections
 from tool_camera import camera_format
 from tool_pyserial import send_data,receive_data
+from tool_ball_motion import calculate_motion
 
 
 # 运行程序命令：
@@ -17,6 +19,9 @@ from tool_pyserial import send_data,receive_data
 
 # 查当前连接的摄像头命令：
 # v4l2-ctl --list-devices 或 ls /dev/video*
+
+# 目标丢失或初始化期间，这份代码不发送旧运动数据，也不使用三个零代替丢失。 
+# 主控应通过接收超时识别数据中断，因为位置 0 本身表示真实的水管中点。
 
 # ==================== 一、文件位置 ====================
 
@@ -156,8 +161,21 @@ next_frame = None       # next_frame 是后台读取任务,它是一个任务对
                         # 创建后表示后台线程正在执行 cap.read()
 
 
+
 # ==========================================
-# 6、集中放置需要你调整的参数
+# 6、初始化串口配置与连接
+# ==========================================
+# Windows 系统下通常是 'COM3', 'COM4' 等
+# Linux/树莓派/Jetson 下通常是 '/dev/ttyUSB0' 或 '/dev/ttyAMA0'
+# 或'/dev/ttyS1'—— 40P排针上的串口
+# 波特率必须和单片机保持一致，常用 115200 或 9600
+ser = serial.Serial(port='/dev/ttyS7', baudrate=115200, timeout=0.5)
+# '/dev/ttyS1'——X5 的 UART1
+# '/dev/ttyS7'——X5 的 UART7
+
+
+# ==========================================
+# 7、集中放置需要你调整的参数
 # ==========================================
 # ROI
 Y_ROI_TOP =   270   # ROI区域在整体图片里面，上面的像素坐标y
@@ -179,7 +197,7 @@ PRINT_EVERY = 30
 # (包括在详细调试信息里面,打开PRINT_DETAILS和PRINT_CAM才能显示)
 PRINT_CAM = False
 
-# 是否打印串口发送的数据
+# 是否打印串口发送的数据(位置、速度和加速度)
 PRINT_SER = True
 # 开启打印串口发送的数据后，每隔多少帧打印一次
 SER_INTERVAL = 1
@@ -193,7 +211,62 @@ SHOW_IMAGE = True     # 改成 False，可以测试不显示时的处理速度�
 # 建议先用 False 测试，再改成 True 对比。
 USE_PREFETCH = True
 
+# ====================钢球运动计算参数======================
+# 当前模型训练时的类别编号。
+#
+# 你的模型：
+# 0 = 水管
+# 1 = 钢球
+#
+# 如果以后重新训练模型，类别顺序变化，
+# 必须根据新模型的类别定义修改。
+PIPE_CLASS_ID = 0
+BALL_CLASS_ID = 1
 
+# ====================串口发送参数======================
+# 是否把计算结果发送给主控。
+#
+# True：
+# 得到完整的位置、速度、加速度后，每帧发送一次。
+#
+# False：
+# 继续计算，但暂时不发送。
+# 可以先观察位置单位、方向是否正确。
+SEND_MOTION_DATA = False
+# SEND_MOTION_DATA 是本地开关，不会自动处理主控命令。
+# 若系统要求主控 START 后才允许发送，还需要把发送块放进已有的 START 状态判断中
+
+# ====================串口定点数倍率======================
+# 你现有协议的三个数据都是 int16，不能直接发送小数。
+# 所以先乘倍率、四舍五入，再转换成整数。
+#
+# 主控端必须使用相同倍率还原。
+
+# 位置：
+# Python 发送前乘 10。
+# 主控收到后除以 10.0，得到 mm。
+#
+# 例如：
+# -23.5 mm → -235 → 主控还原为 -23.5 mm。
+POSITION_SCALE = 10.0
+
+# 速度：
+# Python 发送前乘 10。
+# 主控收到后除以 10.0，得到 mm/s。
+#
+# 例如：
+# +12.3 mm/s → 123 → 主控还原为 +12.3 mm/s。
+VELOCITY_SCALE = 10.0
+
+# 加速度：
+# Python 发送前乘 1。
+# 主控收到后直接按 mm/s² 使用。
+#
+# 例如：
+# -46 mm/s² → -46。
+#
+# 当前保留到整数 mm/s²。
+ACCELERATION_SCALE = 1.0
 
 
 # ==================== 三、主程序 ====================
@@ -281,6 +354,16 @@ try:
             print("读取摄像头画面失败")
             break
 
+        # =====================保存当前图片对应的时间=====================
+        # t1 是图片读取操作返回后，立即记录的时间。
+        #
+        # 使用它计算相邻图片的时间间隔，
+        # 而不是使用“1 / FPS”作为固定时间间隔。
+        #
+        # 这里是应用取得图片的时间，
+        # 仍然只是对摄像头实际拍摄时间的近似。
+        sample_time = t1
+
         if USE_PREFETCH:
             # 当前这一帧已经交给主线程。
             # 立即让后台开始读取下一帧。
@@ -353,6 +436,28 @@ try:
         # class_ids：对应的类别编号
         boxes, scores, class_ids = result
 
+        # ==================== 3.1、清空本帧需要的坐标 ====================
+        # 这些变量必须每帧重新设置。
+        #
+        # 如果本帧没检测到水管或钢球，
+        # 对应变量就保持 None。
+        #
+        # 不能沿用上一帧坐标，
+        # 否则会把旧位置误认为本帧的新测量。
+        pipe_left_x = None
+        pipe_right_x = None
+        ball_center_x = None
+
+        # 用于选择本帧置信度最高的对应目标。
+        #
+        # 当前采用简单规则：
+        # 多个水管框 → 选置信度最高的。
+        # 多个钢球框 → 选置信度最高的。
+        #
+        # -1 比正常置信度小，所以第一个对应目标可以被选中。
+        best_pipe_score = -1.0
+        best_ball_score = -1.0
+
         # # ==================== 测试:过滤水管结果 ====================
         # # 当前模型：0 是水管，1 是钢球。
         # # 比较后得到一个布尔数组：
@@ -376,19 +481,25 @@ try:
         if PRINT_DETAILS and total_frames % PRINT_EVERY == 0:
             print(f"检测完成，共发现 {len(boxes)} 个目标。")
 
+        # ==================== 3.2、遍历目标，分别保存水管和钢球坐标 ====================
         # zip 会把同一个目标的框、置信度、类别编号配在一起。
         for box, score, class_id in zip(boxes, scores, class_ids):
             #-------------------------------------------------
             # 传输数据处理部分——各目标统一处理部分
             # 取出其关键参数
             #-------------------------------------------------
-            # ROI中的坐标——也许不用转换？直接把这个传给主控？
+            # x1、y1：框的左上角。
+            # x2、y2：框的右下角。
             x1, y1, x2, y2 = box
+
+            # 将坐标转换成普通 Python 浮点数。
+            # x1, y1, x2, y2 = [float(value) for value in box]
           
             class_id = int(class_id)
             # 通过键获取字典的值
             class_name = CLASS_NAMES.get(class_id, f"unknown_{class_id}")
 
+            # 当前这个目标的中心。
             center_x = (x1 + x2) / 2
             center_y = (y1 + y2) / 2
 
@@ -396,9 +507,33 @@ try:
             # 传输数据处理部分——水管部分
             # 
             #-------------------------------------------------
-            if class_id == 0:
-                # 计算水管当前长度
-                shuiguan_length = x2 - x1
+            if class_id == PIPE_CLASS_ID:
+                if score > best_pipe_score:
+                    best_pipe_score = score
+
+                    # 保存水管的左右横向参考坐标。
+                    #
+                    # 注意：
+                    # 这里的 x1、x2 必须近似对应模块里
+                    # PIPE_LENGTH_MM 所表示的那段水管两端。
+                    #
+                    # 如果框包含支架或挡片，位置换算会有误差。
+                    pipe_left_x = x1
+                    pipe_right_x = x2
+                    # 计算水管当前长度
+                    shuiguan_length = x2 - x1
+
+            #-------------------------------------------------
+            # 传输数据处理部分——钢球部分
+            # 
+            #-------------------------------------------------
+            elif class_id == BALL_CLASS_ID:
+                if score > best_ball_score:
+                    best_ball_score = score
+
+                    # 钢球位置使用检测框中心。
+                    # 不是使用钢球框的左边缘 x1。
+                    ball_center_x = center_x
 
             #------------------------------------------------------
             # 信息打印部分
@@ -406,12 +541,13 @@ try:
             # 有目标才打印，防止没有目标时报错：
             # NameError: name 'class_name' is not defined
 
+            # 1、调试时查看yolo检测信息打印逻辑
             # % 是取余数。
             # 当累计帧数为 0、30、60……时，余数为 0。
             # 因此只在这些帧打印调试信息。
             if PRINT_DETAILS and total_frames % PRINT_EVERY == 0:
                 # 有目标时的处理逻辑
-                # 1、调试时查看yolo检测信息打印逻辑
+                
                 print(f"类别：{class_name}")
                 print(f"置信度：{float(score):.3f}")
                 print(
@@ -420,9 +556,108 @@ try:
                 )
                 print(f"中心坐标：({center_x:.1f}, {center_y:.1f})")
             
-            # 2、调试时查看串口发送数据(位置、速度、加速度)逻辑
-            if PRINT_SER and total_frames % SER_INTERVAL == 0:
-                print(f"水管长度：{shuiguan_length}")
+            
+        # ==================== 3.4、调用模块，计算运动数据 ====================
+        # 这一段必须放在上面的 for 循环外面！
+        #
+        # 原因：
+        # 同一张图片只对应一个时间样本。
+        # 不能检测到水管调用一次、检测到钢球又调用一次。
+        #
+        # 等所有目标遍历完，
+        # 水管和钢球坐标分别确定以后，再统一调用一次。
+        #
+        # 即使某个目标没找到，也要调用：
+        # 模块收到 None 后，会清空不再连续的历史。
+        position_mm, velocity_mm_s, acceleration_mm_s2 = calculate_motion(
+            pipe_left_x=pipe_left_x,
+            pipe_right_x=pipe_right_x,
+            ball_center_x=ball_center_x,
+            sample_time=sample_time,
+        )
+
+        # ==================== 3.5、转换为整数，并发送给主控 ====================
+        # 模块的返回情况：
+        #
+        # 目标丢失：
+        #     None, None, None
+        #
+        # 只积累了一个或两个有效样本：
+        #     当前位置, None, None
+        #
+        # 已经积累三个有效样本：
+        #     当前位置, 速度, 加速度
+        #
+        # 因此，速度不是 None 时，
+        # 才具备完整的三个运动数据。
+        #
+        # SEND_MOTION_DATA 只控制发送。
+        # 关闭发送时，上面的运动计算仍然继续。
+        if SEND_MOTION_DATA and velocity_mm_s is not None:
+
+            # 位置单位：mm。
+            # 放大后保留到整数，适配 int16 协议。
+            position_send = int(
+                round(position_mm * POSITION_SCALE)
+            )
+
+            # 速度单位：mm/s。
+            velocity_send = int(
+                round(velocity_mm_s * VELOCITY_SCALE)
+            )
+
+            # 加速度单位：mm/s²。
+            acceleration_send = int(
+                round(acceleration_mm_s2 * ACCELERATION_SCALE)
+            )
+
+            # 使用原来的发送函数。
+            #
+            # 三个数据的含义现在依次是：
+            # data1：位置
+            # data2：速度
+            # data3：加速度
+            #
+            # 主控必须按这个顺序和前面约定的倍率解码。
+            send_data(
+                data1=position_send,
+                data2=velocity_send,
+                data3=acceleration_send,
+            )
+
+        # 2、调试时查看串口发送数据(位置、速度、加速度)逻辑
+        if PRINT_SER and total_frames % SER_INTERVAL == 0:
+            #
+            # 每SER_INTERVAL帧显示一次运动计算结果：
+            #
+
+            # 这里打印的是本次统计时，最新一帧的运动结果，
+            # 不是这SER_INTERVAL帧内所有位置的平均值。
+            #
+            # 运动计算和发送在每帧执行，
+            # 这里只降低终端打印频率。
+            if position_mm is None:
+                print("钢球运动数据无效：缺少水管或钢球位置")
+
+            elif velocity_mm_s is None:
+                print(
+                    f"钢球位置：{position_mm:+.1f} mm | "
+                    "正在积累速度、加速度样本"
+                )
+
+            else:
+                print(
+                    f"位置：{position_mm:+.1f} mm | "
+                    f"速度：{velocity_mm_s:+.1f} mm/s | "
+                    f"加速度：{acceleration_mm_s2:+.1f} mm/s²"
+                )
+            # 注释：
+            # {position_mm:+.1f}表示：
+            # 正数显示 + 号；
+            # 负数显示 - 号；
+            # 保留一位小数。
+
+
 
 
         # ==================== 4、显示图片 ====================
@@ -464,7 +699,7 @@ try:
         # 时间单位都是“秒”，这里先累计，输出时再换算为每帧平均毫秒数。
         capture_sum += t1 - t0  # cap.read() 的时间。/主线程从开始请求结果，到拿到结果花了多久。
         predict_sum += t2 - t1  # 读取后的打印 + ROI 裁剪 + 检测，不是纯检测。
-        draw_sum += t3 - t2     # 结果解析、目标信息打印
+        draw_sum += t3 - t2     # 结果解析、运动计算、串口发送、目标信息打印
         display_sum += t4 - t3  # 画框、显示和窗口按键处理。
 
         # report_start：本次统计区间的起点。
@@ -496,7 +731,7 @@ try:
                 print(f"取帧={capture_sum * to_ms:.1f} ms | ")
             print(
                 f"读取后的打印/ROI 裁剪/检测={predict_sum * to_ms:.1f} ms | "
-                f"结果解析/目标信息打印={draw_sum * to_ms:.1f} ms | "
+                f"结果解析/运动计算/串口发送/目标信息打印={draw_sum * to_ms:.1f} ms | "
                 f"画框/显示/窗口按键处理={display_sum * to_ms:.1f} ms | "
                 f"当前目标数={len(result[0])}",
                 flush=True,  # 要求 Python 及时刷新这条统计输出。
@@ -563,3 +798,8 @@ finally:
     # 只有创建过显示窗口时，才执行窗口关闭操作。
     if SHOW_IMAGE:
         cv.destroyAllWindows()
+
+    # 关闭打开的串口。
+    # 这里只关闭已有对象，不重新创建串口。
+    if ser.is_open: # ser:前面配置串口时，建立的串口对象
+        ser.close()
