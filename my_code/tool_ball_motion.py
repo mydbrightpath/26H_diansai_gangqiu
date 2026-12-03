@@ -216,7 +216,14 @@ acceleration_filtered = None
 
 
 # ==========================================
-# 五、对 main.py 提供的计算函数
+# 五、线性拟合到真实坐标的斜率和截距
+# ==========================================
+POSITION_K = -1.0369901000  #斜率
+POSITION_B = 132.7578516130 #截距
+
+
+# ==========================================
+# 六、对 main.py 提供的计算函数
 # ==========================================
 
 def calculate_motion(
@@ -534,7 +541,7 @@ def calculate_motion(
     # ==========================================
     # 12、返回计算结果
     # ==========================================
-
+    position_real_mm = POSITION_K * position_mm + POSITION_B
     # 位置：当前样本的位置，单位 mm。
     # 速度：平滑后的速度估计，单位 mm/s。
     # 加速度：平滑后的加速度估计，单位 mm/s²。
@@ -542,7 +549,7 @@ def calculate_motion(
     # 本模块没有对位置额外平滑，
     # 速度、加速度滤波会带来一定响应滞后。
     return (
-        position_mm,
+        position_real_mm,
         velocity_filtered,
         acceleration_filtered,
     )
