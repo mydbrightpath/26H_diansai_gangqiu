@@ -93,8 +93,8 @@ PIPE_LENGTH_MM = 250.0
 # 就填写零点实际距离左参考端多少 mm。
 #
 # 如果始终希望两个参考点的中点为零，也可以写成：
-# ZERO_FROM_LEFT_MM = PIPE_LENGTH_MM / 2
-ZERO_FROM_LEFT_MM = 125.0
+ZERO_FROM_LEFT_MM = PIPE_LENGTH_MM / 2
+# ZERO_FROM_LEFT_MM = 125.0
 
 
 # ==========================================
@@ -361,10 +361,15 @@ def calculate_motion(
     # 这里不强行限制位置范围。
     # 如果检测错误导致位置超出水管，
     # 调试时可以直接看到异常，而不是被强行截成端点。
+    # position_mm = (
+    #     PIPE_LENGTH_MM * ball_ratio
+    #     - ZERO_FROM_LEFT_MM
+    # )
+
+    # 测试：位置计算方法改变——用拟合
     position_mm = (
-        PIPE_LENGTH_MM * ball_ratio
-        - ZERO_FROM_LEFT_MM
-    )
+            PIPE_LENGTH_MM * ball_ratio
+        )
 
     # ==========================================
     # 4、判断新样本与历史是否连续

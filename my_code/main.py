@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from my_draw import draw_detections
 from tool_camera import camera_format
-from tool_pyserial import send_data,receive_data,SerStatus
+from tool_pyserial import send_data,receive_data,SerStatus,ser
 from tool_ball_motion import calculate_motion
 
 
@@ -162,16 +162,16 @@ next_frame = None       # next_frame 是后台读取任务,它是一个任务对
 
 
 
-# ==========================================
-# 6、初始化串口配置与连接
-# ==========================================
-# Windows 系统下通常是 'COM3', 'COM4' 等
-# Linux/树莓派/Jetson 下通常是 '/dev/ttyUSB0' 或 '/dev/ttyAMA0'
-# 或'/dev/ttyS1'—— 40P排针上的串口
-# 波特率必须和单片机保持一致，常用 115200 或 9600
-ser = serial.Serial(port='/dev/ttyS7', baudrate=115200, timeout=0.5)
-# '/dev/ttyS1'——X5 的 UART1
-# '/dev/ttyS7'——X5 的 UART7
+# # ==========================================
+# # 6、初始化串口配置与连接
+# # ==========================================
+# # Windows 系统下通常是 'COM3', 'COM4' 等
+# # Linux/树莓派/Jetson 下通常是 '/dev/ttyUSB0' 或 '/dev/ttyAMA0'
+# # 或'/dev/ttyS1'—— 40P排针上的串口
+# # 波特率必须和单片机保持一致，常用 115200 或 9600
+# ser = serial.Serial(port='/dev/ttyS7', baudrate=115200, timeout=0.5)
+# # '/dev/ttyS1'——X5 的 UART1
+# # '/dev/ttyS7'——X5 的 UART7
 
 
 # ==========================================
@@ -331,6 +331,9 @@ try:
         # cap.read   表示把“这个操作”交给线程池,表示“这个函数本身”。
         # cap.read() 表示现在就执行读取，再把返回结果传进去;表示“现在立刻执行这个函数”。
         next_frame = capture_pool.submit(cap.read)
+
+    # 串口是否实时发送数据标志位初始化
+    ser_status = SerStatus.STOP
 
     while True:
         # ==================== 1、读取视频的一帧 ====================

@@ -63,6 +63,16 @@ class SerStatus(Enum):
 
 
 
+# ==========================================
+# 第一步：初始化串口配置与连接
+# ==========================================
+# Windows 系统下通常是 'COM3', 'COM4' 等
+# Linux/树莓派/Jetson 下通常是 '/dev/ttyUSB0' 或 '/dev/ttyAMA0'
+# 或'/dev/ttyS1'—— 40P排针上的串口
+# 波特率必须和单片机保持一致，常用 115200 或 9600
+ser = serial.Serial(port='/dev/ttyS7', baudrate=115200, timeout=0.5)
+# '/dev/ttyS1'——X5 的 UART1
+# '/dev/ttyS7'——X5 的 UART7
 
 
 
@@ -151,18 +161,8 @@ def receive_data():
 # ==========================================
 if __name__ == '__main__':
     try:
-        # ==========================================
-        # 第一步：初始化串口配置与连接
-        # ==========================================
-        # Windows 系统下通常是 'COM3', 'COM4' 等
-        # Linux/树莓派/Jetson 下通常是 '/dev/ttyUSB0' 或 '/dev/ttyAMA0'
-        # 或'/dev/ttyS1'—— 40P排针上的串口
-        # 波特率必须和单片机保持一致，常用 115200 或 9600
-        ser = serial.Serial(port='/dev/ttyS7', baudrate=115200, timeout=0.5)
-        # '/dev/ttyS1'——X5 的 UART1
-        # '/dev/ttyS7'——X5 的 UART7
-
         
+
         print('开始串口通信测试 (按 Ctrl+C 退出)...')
 
         flag = 0
