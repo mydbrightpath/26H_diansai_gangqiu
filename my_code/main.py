@@ -186,7 +186,7 @@ X_ROI_BOTTOM = 1280  # ROI区域在整体图片里面，右面的像素坐标x
 # 帧率打印
 REPORT_INTERVAL = 1.0  # 大约每 1 秒输出一次 FPS 和平均耗时。
 # 是否打印帧率
-PRINT_FPS = False
+PRINT_FPS = True
 
 # 是否打印详细调试信息(不包括帧率、串口传输数据 的打印)
 # False：仍然计算目标位置，只是不逐帧把它打印到终端。
@@ -203,7 +203,7 @@ PRINT_SER = True
 SER_INTERVAL = 1
 
 # 是否实时在图片上显示结果
-SHOW_IMAGE = True     # 改成 False，可以测试不显示时的处理速度。
+SHOW_IMAGE = False     # 改成 False，可以测试不显示时的处理速度。
 
 # 是否开启多线程,让读取下一张图片和当前图片的检测同时进行
 # False：不使用 Python 后台线程提前取帧
@@ -232,7 +232,7 @@ BALL_CLASS_ID = 1
 # False：
 # 继续计算，但暂时不发送。
 # 可以先观察位置单位、方向是否正确。
-SEND_MOTION_DATA = False
+SEND_MOTION_DATA = True
 # SEND_MOTION_DATA 是本地开关，不会自动处理主控命令。
 # 若系统要求主控 START 后才允许发送，还需要把发送块放进已有的 START 状态判断中
 
@@ -642,7 +642,8 @@ try:
                 data3=acceleration_send,
             )
 
-        # 2、调试时查看串口发送数据(位置、速度、加速度)逻辑
+        # 2、调试时查看位置、速度、加速度的值的逻辑
+        # (没经过倍率放大、转为int的操作的原生真实数值)
         if PRINT_SER and total_frames % SER_INTERVAL == 0:
             #
             # 每SER_INTERVAL帧显示一次运动计算结果：
