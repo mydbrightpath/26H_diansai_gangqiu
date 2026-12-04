@@ -26,6 +26,9 @@ def draw_detections(image, result):
         x1, y1, x2, y2 = [int(round(float(value))) for value in box]    #列表推导式
         # 左上角 x、左上角 y、右下角 x、右下角 y
 
+        # # 测试：固定左端点后的加速度和速度
+        # x1 = 20
+
         class_id = int(class_id)
         confidence = float(score)
         class_name = CLASS_NAMES.get(class_id, f"unknown_{class_id}")

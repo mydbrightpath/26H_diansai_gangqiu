@@ -20,7 +20,7 @@ if __name__ == "__main__":
     if flag == "e":
         #在linux终端上输入这行命令:echo $DISPLAY 输出的所有结果赋值过来,例如:'localhost:11.0'
         #这样就可以把图像直接显示出来
-        os.environ['DISPLAY'] = 'localhost:10.0'
+        os.environ['DISPLAY'] = 'localhost:12.0'
 
         # 打开 USB 摄像头
         # /dev/video0 是 Linux 下摄像头设备的路径。

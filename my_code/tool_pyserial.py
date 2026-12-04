@@ -18,7 +18,7 @@ def check_init(check_packets):
         check += (num_16bit >> 8) & 0xFF    #0xFF:1111 1111
         # 加上有符号16位整数低八位
         check += num_16bit & 0xFF
-    return np.uint16(check)
+    return np.uint8(check)
 
 
 # ==========================================
@@ -105,8 +105,8 @@ def send_data(data1, data2, data3):
     # 校验位
     #------------------------------#
     data_packet = struct.pack(
-        '>B hhh H', 0x52, data1, data2, data3, check,
-        #             B     h       h       h    H
+        '<B hhh B', 0x52, data1, data2, data3, check,
+        #             B     h       h       h    B
     )
 
     # 将打包好的二进制数据写入串口
@@ -134,13 +134,13 @@ def receive_data():
                 #检测包头、包尾
                 if (rx_data[:1] == b"\x52") :   
                     # 解析:提取出除了包头包尾外实际需要的数据
-                    receive_datas = struct.unpack(">B B B H", rx_data)  #2x：跳过 2 字节包头，x：跳过 1 字节包尾，x 只负责跳过，不会检查包头包尾是否正确
+                    receive_datas = struct.unpack(">B B B B", rx_data)  #2x：跳过 2 字节包头，x：跳过 1 字节包尾，x 只负责跳过，不会检查包头包尾是否正确
                     print(f'收到单片机回复: {receive_datas}')
                     # 检查校验位
                     if receive_datas[-1:] == check_init(receive_datas[:-1]): # [-1:]列表最后一个元素,[:-1]除了列表最后一个元素
                         # 根据解析内容判断当前命令
-                        if receive_datas[ReceiveDataId.COMMAND] == SerStatus.START:
-                            ser_status = SerStatus.START
+                        if receive_datas[ReceiveDataId.COMMAND.value] == SerStatus.START.value:
+                            ser_status = SerStatus.START.value
                             return ser_status
     except struct.error:    #如果接收到的字节数错误，会报"struct.error"
         print("需要一个正确字节的缓冲区。当前传入数据总字节数错误")
@@ -166,7 +166,7 @@ if __name__ == '__main__':
         print('开始串口通信测试 (按 Ctrl+C 退出)...')
 
         flag = 0
-        ser_status = SerStatus.STOP
+        ser_status = SerStatus.STOP.value
 
         while True:
             # 模拟视觉识别到的特征数据

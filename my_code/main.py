@@ -4,6 +4,7 @@ import cv2 as cv
 import os
 import time
 import serial  # 导入串口通信库 (pyserial)
+import numpy as np
 from concurrent.futures import ThreadPoolExecutor
 # Python 标准库提供的线程池。
 from concurrent.futures import ThreadPoolExecutor
@@ -148,7 +149,7 @@ print("OpenCV 位置：", cv.__file__)
 # 4、SSH会话地址配置
 #在linux终端上输入这行命令:echo $DISPLAY 输出的所有结果赋值过来,例如:'localhost:11.0'
 #这样就可以把图像直接显示出来
-os.environ['DISPLAY'] = 'localhost:10.0'
+os.environ['DISPLAY'] = 'localhost:12.0'
 
 # 5、变量初始化
 # (1)多线程：
@@ -209,7 +210,7 @@ SHOW_IMAGE = False     # 改成 False，可以测试不显示时的处理速度�
 # False：不使用 Python 后台线程提前取帧
 # True：使用 Python 后台线程提前取帧,后台提前读取下一帧,主线程处理当前图片(多线程)
 # 建议先用 False 测试，再改成 True 对比。
-USE_PREFETCH = True
+USE_PREFETCH = False
 
 # ====================钢球运动计算参数======================
 # 当前模型训练时的类别编号。
@@ -333,7 +334,7 @@ try:
         next_frame = capture_pool.submit(cap.read)
 
     # 串口是否实时发送数据标志位初始化
-    ser_status = SerStatus.STOP
+    ser_status = SerStatus.STOP.value
 
     while True:
         # ==================== 1、读取视频的一帧 ====================
@@ -440,6 +441,14 @@ try:
         boxes, scores, class_ids = result
 
         # ==================== 3.1、清空本帧需要的坐标 ====================
+       
+        # 摄像头与固定端的相对位置不变。
+        # 使用完整画面中的固定横向像素坐标20。
+        #
+        # 改变分辨率、摄像头位置或图像裁剪后，
+        # 需要重新标定这个值。
+        pipe_left_x = 20    # 固定为默认值
+
         # 这些变量必须每帧重新设置。
         #
         # 如果本帧没检测到水管或钢球，
@@ -447,7 +456,7 @@ try:
         #
         # 不能沿用上一帧坐标，
         # 否则会把旧位置误认为本帧的新测量。
-        pipe_left_x = None
+        # pipe_left_x = None
         pipe_right_x = None
         ball_center_x = None
 
@@ -521,8 +530,14 @@ try:
                     # PIPE_LENGTH_MM 所表示的那段水管两端。
                     #
                     # 如果框包含支架或挡片，位置换算会有误差。
-                    pipe_left_x = x1
+
+                    # 左端已经在每帧初始化时固定为20，
+                    # 不再使用YOLO框的左边缘覆盖它。
+                    # pipe_left_x = x1  #固定为默认值
+
+                    # 右端会随水管运动变化，需要保留实时更新。
                     pipe_right_x = x2
+
                     # 计算水管当前长度
                     shuiguan_length = x2 - x1
 
@@ -610,21 +625,21 @@ try:
         # 关闭发送时，上面的运动计算仍然继续。
 
         # 发送信息给主控
-        if SEND_MOTION_DATA and ser_status== SerStatus.START and velocity_mm_s is not None:
+        if SEND_MOTION_DATA and ser_status== SerStatus.START.value and velocity_mm_s is not None:
         # if SEND_MOTION_DATA and velocity_mm_s is not None:
             # 位置单位：mm。
             # 放大后保留到整数，适配 int16 协议。
-            position_send = int(
+            position_send = np.int16(
                 round(position_mm * POSITION_SCALE)
             )
 
             # 速度单位：mm/s。
-            velocity_send = int(
+            velocity_send = np.int16(
                 round(velocity_mm_s * VELOCITY_SCALE)
             )
 
             # 加速度单位：mm/s²。
-            acceleration_send = int(
+            acceleration_send = np.int16(
                 round(acceleration_mm_s2 * ACCELERATION_SCALE)
             )
 
