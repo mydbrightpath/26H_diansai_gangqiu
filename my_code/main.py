@@ -13,7 +13,7 @@ from my_draw import draw_detections
 from tool_camera import camera_format
 from tool_pyserial import send_data,receive_data,SerStatus,ser
 from tool_ball_motion import calculate_motion
-
+from tool_PipeTracker import PipeTracker
 
 # 运行程序命令：
 # PYTHONPATH=/usr/lib/python3/dist-packages /usr/bin/python /root/rdk_deploy/26H_diansai_gangqiu/my_code/main.py
@@ -204,13 +204,20 @@ PRINT_SER = True
 SER_INTERVAL = 1
 
 # 是否实时在图片上显示结果
-SHOW_IMAGE = True     # 改成 False，可以测试不显示时的处理速度。
+SHOW_IMAGE = False     # 改成 False，可以测试不显示时的处理速度。
 
 # 是否开启多线程,让读取下一张图片和当前图片的检测同时进行
 # False：不使用 Python 后台线程提前取帧
 # True：使用 Python 后台线程提前取帧,后台提前读取下一帧,主线程处理当前图片(多线程)
 # 建议先用 False 测试，再改成 True 对比。
 USE_PREFETCH = False
+
+
+# ====================水管传统视觉识别参数======================
+# 是否开启水管传统识别
+IF_CV = True
+PIPE_IS_DARK = False  # 水管比背景亮：False；比背景暗：True。
+PIPE_FIXED_THRESH = None  # 调试稳定后可填固定整数（如 160）替代每帧 OTSU
 
 # ====================钢球运动计算参数======================
 # 当前模型训练时的类别编号。
@@ -293,6 +300,7 @@ ACCELERATION_SCALE = 1.0
 COORDINATE_TAU = 0.06
 
 
+
 # ==================== 三、主程序 ====================
 
 try:
@@ -311,6 +319,13 @@ try:
     # 加载模型，只需要做一次。
     print("正在加载模型……")
     detector = YoloDetect(config)
+
+    # 创建 pipe_tracker 对象
+    # 千万不要把 PipeTracker() 写进 while True: 循环里，
+    # 否则每一帧都会重置对象，丢失上一帧记录和防跳变功能。
+    #
+    # 初始化水管跟踪器（必须在 while True 外面，只创建一次）
+    pipe_tracker = PipeTracker(max_jump_px=15.0, smooth_alpha=0.35)
 
     #加载窗口
     # 不需要显示时，完全不执行窗口初始化。
@@ -429,10 +444,47 @@ try:
             if USE_GSTREAMER:
                 print("OpenCV 报告的摄像头帧率(GStreamer):", cap.get(cv.CAP_PROP_FPS), "FPS")
 
-        # ==================== 1、裁剪ROI——不使用ROI ====================
-        # frame = img[Y_ROI_TOP:Y_ROI_BOTTOM, X_ROI_TOP:X_ROI_BOTTOM]
-        # 测试：
-        # frame = img[Y_ROI_TOP-100:Y_ROI_BOTTOM+100, X_ROI_TOP:X_ROI_BOTTOM]
+        
+
+        # # ==================== 1、传统视觉识别水管 ====================
+        
+        # # ==================== 1.1、裁剪ROI——经传统cv识别水管时使用 ====================
+        # if IF_CV:
+        #     img_roi = frame[Y_ROI_TOP:Y_ROI_BOTTOM, X_ROI_TOP:X_ROI_BOTTOM]
+        #     # 测试：
+        #     # frame = img[Y_ROI_TOP-100:Y_ROI_BOTTOM+100, X_ROI_TOP:X_ROI_BOTTOM]
+
+        #     # ==================== 1.2、图像处理部分 ====================
+        #     gray = cv.cvtColor(img_roi, cv.COLOR_BGR2GRAY)
+        #     blur = cv.GaussianBlur(gray, (5, 5), 0)  # 抑制细小噪声，保留主体轮廓。
+
+        #     # Otsu 根据当前 ROI 的灰度分布自动选择一个全局阈值。
+        #     # threshold 的第一个返回值是阈值数值，第二个返回值才是二值图。
+        #     binary_mode = cv.THRESH_BINARY
+        #     if PIPE_IS_DARK:    # 水管比背景亮：False；比背景暗：True。
+        #         binary_mode = cv.THRESH_BINARY_INV
+        #     otsu_value, th = cv.threshold(blur, 0, 255, binary_mode + cv.THRESH_OTSU)
+
+        #     #备一个3×3的小方块，作为修补二值图时使用的工具。
+        #     kernel = np.ones(
+        #         (3, 3), # 小方块的大小。
+        #         dtype=np.uint8)# 数字的存储类型，这里按这个写即可。
+        #     # 用这个小方块，对二值图做“闭运算”。先膨胀、再腐蚀，尝试补上细小裂缝。
+        #     # 先膨胀：让白色区域向外扩一点。
+        #     # 再腐蚀：让白色区域向内缩回来。
+        #     th = cv.morphologyEx(
+        #         th,     # 要处理的黑白图片。
+        #         cv.MORPH_CLOSE, # 选择“闭运算”这种处理方式。
+        #         kernel)  # 使用刚才准备的3×3小方块。
+
+        #     #沿着白色区域的边缘，找出轮廓。
+        #     # 此时只找到了轮廓，还没有判断哪个是水管。
+        #     contours, hierarchy = cv.findContours(
+        #         th, #在这张二值图中找轮廓
+        #         cv.RETR_LIST, #列出找到的轮廓，包括内部孔洞的边界
+        #         cv.CHAIN_APPROX_SIMPLE)#减少直线段上重复保存的点，节省存储
+
+
 
         # ==================== 2、目标检测 ====================
         # % 是取余数。
@@ -480,8 +532,9 @@ try:
         # class_ids：对应的类别编号
         boxes, scores, class_ids = result
 
+
         # ==================== 3.1、清空本帧需要的坐标 ====================
-       
+        # P1：
         # 摄像头与固定端的相对位置不变。
         # 使用完整画面中的固定横向像素坐标20。
         #
@@ -500,6 +553,7 @@ try:
         pipe_right_x = None
         ball_center_x = None
 
+        # P2:
         # 用于选择本帧置信度最高的对应目标。
         #
         # 当前采用简单规则：
@@ -509,6 +563,33 @@ try:
         # -1 比正常置信度小，所以第一个对应目标可以被选中。
         best_pipe_score = -1.0
         best_ball_score = -1.0
+
+        # P3:
+        # 传统视觉识别水管（全图坐标）
+        cv_p_left = None
+        cv_p_right = None
+        cv_pipe_valid = False   # 当前水管坐标是否有效，有效才覆盖pipe_right_x
+
+
+        # ==================== 3.2、如果开启传统视觉，用 OpenCV 精准提取水管端点 ====================
+        if IF_CV:
+            img_roi = frame[Y_ROI_TOP:Y_ROI_BOTTOM, X_ROI_TOP:X_ROI_BOTTOM]
+            p_left, p_right, unit_vec, cv_pipe_valid = pipe_tracker.detect_endpoints(
+                img_roi,
+                pipe_is_dark=PIPE_IS_DARK,
+                fixed_thresh=PIPE_FIXED_THRESH,
+            )
+
+            # 只有 cv_pipe_valid 为 True 时，才更新本帧有效坐标！
+            # 若 cv_pipe_valid 为 False，pipe_right_x 保持 None，calculate_motion 会自动清空历史
+            if cv_pipe_valid:
+                # 将 ROI 局部坐标还原为全图坐标
+                cv_p_left = (float(p_left[0]) + X_ROI_TOP, float(p_left[1]) + Y_ROI_TOP)
+                cv_p_right = (float(p_right[0]) + X_ROI_TOP, float(p_right[1]) + Y_ROI_TOP)
+
+                # 右端实时更新（左端已固定为 20，如果你想让左端也动态更新就取消下面注释）
+                # pipe_left_x = cv_p_left[0]
+                pipe_right_x = cv_p_right[0]
 
         # # ==================== 测试:过滤水管结果 ====================
         # # 当前模型：0 是水管，1 是钢球。
@@ -557,9 +638,9 @@ try:
 
             #-------------------------------------------------
             # 传输数据处理部分——水管部分
-            # 
+            # 只有在关闭 IF_CV 时，才使用 YOLO 的水管框，避免覆盖 OpenCV 的结果
             #-------------------------------------------------
-            if class_id == PIPE_CLASS_ID:
+            if (not IF_CV) and (class_id == PIPE_CLASS_ID):
                 if score > best_pipe_score:
                     best_pipe_score = score
 
