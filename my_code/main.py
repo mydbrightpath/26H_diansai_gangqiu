@@ -204,7 +204,7 @@ PRINT_SER = True
 SER_INTERVAL = 1
 
 # 是否实时在图片上显示结果
-SHOW_IMAGE = False     # 改成 False，可以测试不显示时的处理速度。
+SHOW_IMAGE = True     # 改成 False，可以测试不显示时的处理速度。
 
 # 是否开启多线程,让读取下一张图片和当前图片的检测同时进行
 # False：不使用 Python 后台线程提前取帧
@@ -270,6 +270,29 @@ VELOCITY_SCALE = 10.0
 ACCELERATION_SCALE = 1.0
 
 
+# ====================像素坐标平滑参数======================
+# 水管右端和钢球中心共同使用的平滑时间常数。
+# 单位：秒。
+#
+# 0.06 秒 = 60 毫秒。
+#
+# 调大：
+#     短时间抖动更小。
+#     但对真实运动的跟随会变慢。
+#
+# 调小：
+#     响应更快。
+#     但保留的检测噪声更多。
+#
+# 设置为0：
+#     相当于不进行这层坐标平滑。
+#
+# 建议先从0.06开始。
+# 后面可以对比0.03、0.06、0.10。
+# 不要设置成负数。
+COORDINATE_TAU = 0.06
+
+
 # ==================== 三、主程序 ====================
 
 try:
@@ -313,7 +336,7 @@ try:
     infer_sum = 0.0
     postprocess_sum = 0.0
 
-    #计画图、提交显示、窗口事件处理优化测试：
+    # 计画图、提交显示、窗口事件处理优化测试：
     # 分别累计画图、提交显示、窗口事件处理的耗时。
     paint_sum = 0.0
     imshow_sum = 0.0
@@ -335,6 +358,23 @@ try:
 
     # 串口是否实时发送数据标志位初始化
     ser_status = SerStatus.STOP.value
+
+    # ==========================================
+    # 保存像素坐标平滑状态
+    # ==========================================
+
+    # 平滑后的水管右端坐标。
+    pipe_right_filtered = None
+
+    # 平滑后的钢球中心坐标。
+    ball_center_filtered = None
+
+    # 上一次更新这些坐标时，对应图片的时间。
+    coordinate_previous_time = None
+
+    # 注意：
+    # 这三个变量必须放在while外面。
+    # 如果放在while里面，每帧都清空，就起不到平滑作用。
 
     while True:
         # ==================== 1、读取视频的一帧 ====================
@@ -556,6 +596,7 @@ try:
             #------------------------------------------------------
             # 信息打印部分
             #------------------------------------------------------
+        
             # 有目标才打印，防止没有目标时报错：
             # NameError: name 'class_name' is not defined
 
@@ -587,12 +628,115 @@ try:
         #
         # 即使某个目标没找到，也要调用：
         # 模块收到 None 后，会清空不再连续的历史。
+
+        # 不加平滑像素坐标的版本
+        # position_mm, velocity_mm_s, acceleration_mm_s2 = calculate_motion(
+        #     pipe_left_x=pipe_left_x,
+        #     pipe_right_x=pipe_right_x,
+        #     ball_center_x=ball_center_x,
+        #     sample_time=sample_time,
+        # )
+
+        # ==========================================
+        # 先平滑像素坐标，再计算运动
+        # ==========================================
+
+        # 这里已经完成本帧目标遍历，
+        # pipe_right_x、ball_center_x 是当前帧的原始检测坐标。
+        #
+        # 原始变量不覆盖，便于之后打印比较。
+        if pipe_right_x is not None and ball_center_x is not None:
+
+            if coordinate_previous_time is None:
+                # 第一次取得有效坐标，直接初始化。
+                # 不从0慢慢追赶，否则启动时会产生很大的假位移。
+                pipe_right_filtered = float(pipe_right_x)
+                ball_center_filtered = float(ball_center_x)
+
+            else:
+                # 使用图片对应的实际时间间隔。
+                coordinate_dt = (
+                    sample_time - coordinate_previous_time
+                )
+
+                if not (0.001 <= coordinate_dt <= 0.25):
+                    # 与运动模块类似：
+                    # 时间不连续时，不让旧坐标继续参与平滑。
+                    #
+                    # 如果你调整了模块中的采样间隔限制，
+                    # 这里也对应调整。
+                    pipe_right_filtered = float(pipe_right_x)
+                    ball_center_filtered = float(ball_center_x)
+
+                else:
+                    # 根据时间间隔计算本次更新权重。
+                    #
+                    # TAU越大，权重越小，本次只改变较少的旧值。
+                    # TAU为0时，权重为1，直接使用当前检测值。
+                    coordinate_alpha = (
+                        coordinate_dt
+                        / (COORDINATE_TAU + coordinate_dt)
+                    )
+
+                    # 平滑水管右端。
+                    pipe_right_filtered += coordinate_alpha * (
+                        float(pipe_right_x) - pipe_right_filtered
+                    )
+
+                    # 使用相同权重平滑钢球中心。
+                    ball_center_filtered += coordinate_alpha * (
+                        float(ball_center_x) - ball_center_filtered
+                    )
+
+            # 保存本次图片时间。
+            coordinate_previous_time = sample_time
+
+        else:
+            # 任意一个目标丢失时，清空坐标平滑状态。
+            #
+            # 下一次重新找到目标，直接从新坐标开始，
+            # 不使用丢失之前的旧值。
+            pipe_right_filtered = None
+            ball_center_filtered = None
+            coordinate_previous_time = None
+
+
+        # ==========================================
+        # 调用原来的运动计算模块
+        # ==========================================
+
+        # 左端仍使用你已经标定的固定值20。
+        #
+        # 右端和钢球使用平滑后的坐标。
+        #
+        # 目标丢失时，传入None，
+        # 模块会照常清空自己的运动历史。
         position_mm, velocity_mm_s, acceleration_mm_s2 = calculate_motion(
             pipe_left_x=pipe_left_x,
-            pipe_right_x=pipe_right_x,
-            ball_center_x=ball_center_x,
+            pipe_right_x=pipe_right_filtered,
+            ball_center_x=ball_center_filtered,
             sample_time=sample_time,
         )
+
+        # 调试：看原始值和平滑值——降低坐标抖动，以免速度和加速度过大
+        if (
+                PRINT_SER
+                and total_frames % SER_INTERVAL == 0
+                and pipe_right_filtered is not None
+            ):
+                print(
+                    f"右端：原始={pipe_right_x:.2f}px，"
+                    f"平滑={pipe_right_filtered:.2f}px | "
+                    f"钢球：原始={ball_center_x:.2f}px，"
+                    f"平滑={ball_center_filtered:.2f}px"
+                )
+
+
+
+
+
+
+
 
         # ==================== 3.5、接收主控传来的命令 ====================
         # 接收反馈（如果有）
